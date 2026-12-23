@@ -33,3 +33,7 @@ pnpm-debug.log*
 # OS files
 .DS_Store
 Thumbs.db
+
+# Official dataset (raw extracted files and original archives, incl. "(1)" download copies)
+data/raw/
+*twiggy_genie_v1*.zip
