@@ -1,4 +1,4 @@
-"""REST endpoints for accounts, profiles, evaluation tokens, the catalogue and carts."""
+"""REST endpoints for accounts, profiles, evaluation tokens, the catalogue, carts and orders."""
 
 import uuid
 from typing import Annotated
@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import auth, cart, catalogue
+from app import auth, cart, catalogue, orders
 from app.db import transaction
 from app.models import User
 from app.profiles import (
@@ -163,7 +163,7 @@ def read_menu(
     return menu
 
 
-# Carts
+# Carts and orders. MCP tools call the same functions, so both follow the same rules.
 
 
 @commerce_router.get("/cart")
@@ -175,7 +175,7 @@ def read_cart(token: SessionToken) -> cart.CartInfo:
 
 @commerce_router.post("/cart/items")
 def change_cart(body: cart.CartChange, token: SessionToken) -> cart.CartInfo:
-    """Add, set, remove or replace one dish."""
+    """Add, set, remove or replace one dish. Same input as the MCP tool add_to_cart."""
     with transaction() as session:
         return cart.change_item(session, _signed_in_user(session, token), body)
 
@@ -203,6 +203,41 @@ def clear_cart(token: SessionToken) -> cart.CartInfo:
     """Remove all items and restrictions."""
     with transaction() as session:
         return cart.clear(session, _signed_in_user(session, token))
+
+
+@commerce_router.post("/orders/preview")
+def preview_order(token: SessionToken) -> orders.OrderPreview:
+    """Show the order and issue the confirmation ID that is needed to place it."""
+    with transaction() as session:
+        user = _signed_in_user(session, token)
+        return orders.preview(session, user, cart.OrderRestrictions())
+
+
+@commerce_router.post("/orders")
+def place_order(body: orders.PlaceOrderRequest, token: SessionToken) -> orders.PlaceOrderResult:
+    """Place the confirmed order. Orders above ₹2,000 need two confirmations."""
+    with transaction() as session:
+        user = _signed_in_user(session, token)
+        return orders.place(session, user, body.confirmation_id)
+
+
+@commerce_router.get("/orders")
+def list_orders(token: SessionToken) -> orders.OrderList:
+    with transaction() as session:
+        return orders.list_orders(session, _signed_in_user(session, token))
+
+
+@commerce_router.get("/orders/{order_id}")
+def read_order(order_id: orders.OrderId, token: SessionToken) -> orders.OrderInfo:
+    with transaction() as session:
+        return orders.track(session, _signed_in_user(session, token), order_id)
+
+
+@commerce_router.post("/orders/{order_id}/cancel")
+def cancel_order(order_id: orders.OrderId, token: SessionToken) -> orders.OrderInfo:
+    """Cancel an order before its preparation starts. Repeating this changes nothing."""
+    with transaction() as session:
+        return orders.cancel(session, _signed_in_user(session, token), order_id)
 
 
 @evaluation_router.post("/eval/token")

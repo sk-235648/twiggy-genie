@@ -15,10 +15,10 @@ Under development. The backend currently provides:
 - the restaurant and dish catalogue in PostgreSQL, loaded from the official dataset
 - accounts, user profiles and access tokens, including the evaluation token endpoint
 - restaurant search and menus that respect each user's diet and allergens, with delivery estimates
+- stored carts, checkout with confirmations, orders with a simulated status, and cancellation
 - an MCP server at `/mcp` with the tools `search_restaurants` and `get_menu`, authenticated per user
-- stored carts that respect the profile and the restrictions of the current order
 
-Not implemented yet: orders, the other six MCP tools and the web application.
+Not implemented yet: the other six MCP tools, the Genie agent, the web application and the evaluation of the finished agent.
 
 ## Backend
 
@@ -97,7 +97,7 @@ Tables are created and changed only by [Alembic](https://alembic.sqlalchemy.org/
 # Preview the SQL of all migrations without connecting to the database
 .\.venv\Scripts\python.exe -m alembic upgrade head --sql
 
-# Apply all new migrations
+# Apply all new migrations. For a deployed database, do this before deploying code that needs them
 .\.venv\Scripts\python.exe -m alembic upgrade head
 
 # Undo the latest migration (this can delete data)
@@ -196,17 +196,6 @@ Invoke-RestMethod http://localhost:8000/api/eval/token -Method Post -ContentType
 
 Each call creates a user in the database that `DATABASE_URL` points to.
 
-#### Decisions for ordering
-
-These rules are not implemented yet. They record how carts and orders must use the profile.
-
-- **Carts and orders must check every dish again** with the rules in [Who may have which dish](#who-may-have-which-dish), using the profile at that moment. For an unknown allergen, ordering must refuse and explain why.
-- **Four budget rules stay separate:**
-  - The profile `budget` is a default.
-  - A limit stated in a request, such as "under 300", must be enforced, whatever the default is.
-  - Going above the default needs the user's explicit permission.
-  - An order above ₹2,000 needs an additional confirmation in every case.
-
 #### Known limitations
 
 - There is no password reset or email verification, because the application sends no email. Signup therefore reveals whether an email is already registered. Login does not.
@@ -244,7 +233,7 @@ Unknown filters, invalid values and contradictions such as `min_spice` above `ma
 
 #### Who may have which dish
 
-[`app/eligibility.py`](backend/app/eligibility.py) decides this in code, for search, menus and later for carts and orders. It uses only `veg_type`, `jain_friendly` and `allergens`, never names or descriptions.
+[`app/eligibility.py`](backend/app/eligibility.py) decides this in code, for search, menus, carts and orders. It uses only `veg_type`, `jain_friendly` and `allergens`, never names or descriptions.
 
 | Diet | Allowed dishes |
 | --- | --- |
@@ -269,7 +258,7 @@ Unknown filters, invalid values and contradictions such as `min_spice` above `ma
 | `usual_budget` | No `max_price`, but the profile has a budget, including `0` | Dishes within the budget come first, before the chosen order. Dearer ones follow, marked `within_usual_budget: false` |
 | `none` | Neither | No price rule |
 
-These rules look at single dishes. Limits for a whole cart come with ordering.
+These rules look at single dishes. For the limit of a whole order, see [Carts and orders](#carts-and-orders).
 
 #### Delivery estimates
 
@@ -282,6 +271,33 @@ These rules look at single dishes. Limits for a whole cart come with ordering.
 | Delhi | 28.6139, 77.2090 | Pune | 18.5204, 73.8567 |
 
 Profiles have no coordinates, so the street address does not change the estimate. The speed is an assumption for city traffic. Every dish has its own estimate, and `fastest_eta_minutes` of a restaurant is the lowest among its matching dishes.
+
+### Carts and orders
+
+[docs/API.md](docs/API.md) describes all endpoints, fields and error codes. The most important rules:
+
+- **Every step checks the whole order again:** diet, allergens, opening, city and spending limit, with the profile and prices at that moment. This happens when a dish is added, replaced or increased, in the preview and when the order is placed.
+- **Restrictions for one order are stored with the cart.** "Vegetarian today, no peanuts, under 300" applies until the order is placed or the cart is cleared. It can only add to the profile, and giving it up is a separate, deliberate step.
+- **An order needs a confirmation ID from a preview.** The database stores it with a hash of everything the user agreed to. It is valid for five minutes, for one user and only while nothing changes.
+- **Four budget rules stay separate:**
+
+| Rule | Effect |
+| --- | --- |
+| Price of one dish (`max_price`) | Filters a search or menu |
+| Limit for this order (`max_total`) | Never exceeded |
+| Usual budget in the profile | A warning. The user must explicitly agree to the preview |
+| More than ₹2,000 | Two separate confirmations |
+
+**No duplicate orders.** Everything that changes a user's cart or orders first locks that user's row in the database, so simultaneous requests run one after another. Placing the order, copying its items and emptying the cart are one transaction. A repeated request finds the existing order and returns it, and a unique constraint on the confirmation is the last safeguard.
+
+**No background job.** The order status is calculated from the time of the order whenever someone asks. It therefore survives restarts and works with any number of server instances. It runs from `PLACED` to `DELIVERED` in four minutes, much faster than the delivery estimate, so that it can be watched. Orders can be cancelled for the first 90 seconds, until `PREPARING`.
+
+#### Known limitations of ordering
+
+- The server cannot know whether a person saw a preview. It enforces the rounds, and the client must ask. See [What the server can and cannot guarantee](docs/API.md#what-the-server-can-and-cannot-guarantee).
+- There is no payment, and there are no taxes or delivery fees.
+- Expired confirmations stay in the database, like expired tokens.
+- Evaluation users have no address, so their orders contain only the city.
 
 ### MCP server
 
@@ -333,3 +349,4 @@ One test takes the 40 profiles from `intents.json` and compares search results a
 | 2026-12-26 | Claude Code (Claude Opus 5.6) | Restaurant search and menus: eligibility rules, filters, budget preference, delivery estimates, tests and documentation. |
 | 2026-12-26 | Claude Code (Claude Opus 5.6) | Authenticated MCP server: SDK review, two tools, strict arguments, tests with the official client and documentation. |
 | 2026-12-27 | Claude Code (Claude Opus 5.6) | Carts and guardrails: data model, migration, restrictions per order, REST endpoints, tests and documentation. |
+| 2026-12-27 | Claude Code (Claude Opus 5.6) | Checkout and orders: confirmations, locking, order simulator, cancellation, concurrency tests and documentation. |
