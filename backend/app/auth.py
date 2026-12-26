@@ -1,6 +1,6 @@
 """Passwords and access tokens.
 
-The MCP server will identify its users with find_user() too, using the purpose "mcp".
+The web endpoints and the MCP server both identify their users with find_user().
 """
 
 import hashlib

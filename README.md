@@ -15,8 +15,9 @@ Under development. The backend currently provides:
 - the restaurant and dish catalogue in PostgreSQL, loaded from the official dataset
 - accounts, user profiles and access tokens, including the evaluation token endpoint
 - restaurant search and menus that respect each user's diet and allergens, with delivery estimates
+- an MCP server at `/mcp` with the tools `search_restaurants` and `get_menu`, authenticated per user
 
-Not implemented yet: carts, orders, the MCP server and the web application. MCP tokens can already be created and checked, but there is no `/mcp` endpoint that accepts them.
+Not implemented yet: carts, orders, the other six MCP tools and the web application.
 
 ## Backend
 
@@ -281,6 +282,29 @@ These rules look at single dishes. Limits for a whole cart come with ordering.
 
 Profiles have no coordinates, so the street address does not change the estimate. The speed is an assumption for city traffic. Every dish has its own estimate, and `fastest_eta_minutes` of a restaurant is the lowest among its matching dishes.
 
+### MCP server
+
+AI assistants connect to `/mcp` with Streamable HTTP and a personal token in the header `Authorization: Bearer <token>`. The path is exact: `/mcp/` does not exist. Two of the planned eight tools are available, `search_restaurants` and `get_menu`. They take the filters above, run the same code as the REST endpoints and give the same answers.
+
+To try it, start the application, get a token (see [Try it locally](#try-it-locally)) and add the server to a client that can send a fixed header, such as Cursor:
+
+```json
+{
+  "mcpServers": {
+    "twiggy-genie": {
+      "url": "http://localhost:8000/mcp",
+      "headers": {"Authorization": "Bearer <token>"}
+    }
+  }
+}
+```
+
+- **Users stay separate.** The user comes only from the token, which is checked on every request. No tool accepts a user ID, and nothing about a user is kept between requests. Each call reads the current profile in its own short transaction.
+- **Unknown arguments are refused.** The SDK would drop them silently, so a small middleware checks them first. The SDK marks its middleware interface as provisional, which is one reason why the version is pinned.
+- **Restaurant descriptions are never loaded**, so instructions hidden in them cannot reach an assistant. Names are shown and remain untrusted, but no rule depends on an assistant ignoring them.
+- **`MCP_PUBLIC_HOST` must be the public hostname** once the application is deployed. Requests for any other host are refused with a 421.
+- **There is no OAuth login.** Tokens are created with `POST /api/auth/mcp-token` or `POST /api/eval/token` and pasted into the client. Clients that only support OAuth cannot connect. A token gives access to everything its user can do here, until it expires or is replaced. The server advertises no authorization metadata.
+
 ### Test
 
 From `backend/`:
@@ -306,3 +330,4 @@ One test takes the 40 profiles from `intents.json` and compares search results a
 | 2026-12-26 | Claude Code (Claude Opus 5.6) | Restaurant and dish catalogue: data model, migration, dataset seeding and verification, isolated integration tests and documentation. |
 | 2026-12-26 | Claude Code (Claude Opus 5.6) | Accounts, profiles and tokens: design, endpoints, migration, security checks, tests and documentation. |
 | 2026-12-26 | Claude Code (Claude Opus 5.6) | Restaurant search and menus: eligibility rules, filters, budget preference, delivery estimates, tests and documentation. |
+| 2026-12-26 | Claude Code (Claude Opus 5.6) | Authenticated MCP server: SDK review, two tools, strict arguments, tests with the official client and documentation. |

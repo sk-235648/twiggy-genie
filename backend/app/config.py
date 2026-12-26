@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     app_name: str = "Twiggy Genie"
     app_env: str = "development"
 
+    # Public hostname that serves /mcp. Empty means that only localhost is accepted.
+    mcp_public_host: str = ""
+
     # PostgreSQL connection strings. Empty means not configured; app/db.py checks them on use.
     database_url: SecretStr = SecretStr("")  # pooled, for the application
     direct_database_url: SecretStr = SecretStr("")  # direct, for migrations only

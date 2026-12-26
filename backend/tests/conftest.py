@@ -13,7 +13,8 @@ real_settings = config.settings
 
 # The application gets no connection strings in tests. An empty variable takes priority
 # over backend/.env. This must happen before app.db is imported, here or in a test.
-for name in ("DATABASE_URL", "DIRECT_DATABASE_URL", "TEST_DATABASE_URL"):
+# Without a public host, /mcp accepts localhost.
+for name in ("DATABASE_URL", "DIRECT_DATABASE_URL", "TEST_DATABASE_URL", "MCP_PUBLIC_HOST"):
     os.environ[name] = ""
 config.settings = config.Settings()
 
