@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.config import BACKEND_DIR
 from app.db import DatabaseConfigError, safe_reason, transaction
-from app.models import Dish, Restaurant
+from app.models import Allergen, Dish, Restaurant
 
 DATASET_DIR = BACKEND_DIR.parent / "data" / "raw" / "twiggy_genie_v1"
 RESTAURANT_IDS = [f"R{number:03d}" for number in range(1, 121)]
@@ -45,7 +45,6 @@ def _one_decimal(value: float) -> float:
 CLOCK = "([01][0-9]|2[0-3]):[0-5][0-9]"
 NonEmpty = Annotated[str, Field(pattern=r"\S")]
 Rating = Annotated[float, Field(ge=0, le=5), AfterValidator(_one_decimal)]
-Allergen = Literal["dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut"]
 
 
 class Record(BaseModel):

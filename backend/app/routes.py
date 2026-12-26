@@ -1,0 +1,149 @@
+"""REST endpoints for accounts, profiles and evaluation tokens."""
+
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.security import APIKeyCookie
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app import auth
+from app.db import transaction
+from app.models import User
+from app.profiles import (
+    EvaluationRequest,
+    EvaluationToken,
+    LoginRequest,
+    McpToken,
+    Profile,
+    ProfileUpdate,
+    SignupRequest,
+)
+
+SESSION_COOKIE = "twiggy_session"
+COOKIE_OPTIONS = {"httponly": True, "secure": True, "samesite": "lax"}
+
+SessionToken = Annotated[str | None, Depends(APIKeyCookie(name=SESSION_COOKIE, auto_error=False))]
+
+
+async def no_store(response: Response) -> None:
+    """Keep personal data and tokens out of every cache, including Vercel's."""
+    response.headers["Cache-Control"] = "no-store"
+
+
+async def same_origin_only(request: Request) -> None:
+    """Refuse changes that do not provably come from our own web pages (CSRF protection).
+
+    Browsers set Sec-Fetch-Site themselves, so other sites cannot forge it. A request
+    without it is refused too, whatever its Origin header says.
+    """
+    if request.method != "GET" and request.headers.get("sec-fetch-site") != "same-origin":
+        raise HTTPException(403, "This request must come from the Twiggy Genie website")
+
+
+# Endpoints for browsers use the session cookie. The evaluation endpoint uses no cookie.
+web_router = APIRouter(prefix="/api", dependencies=[Depends(no_store), Depends(same_origin_only)])
+evaluation_router = APIRouter(prefix="/api", dependencies=[Depends(no_store)])
+
+
+def _signed_in_user(session: Session, token: str | None) -> User:
+    user = auth.find_user(session, token, "web_session") if token else None
+    if user is None:
+        raise HTTPException(401, "Please log in")
+    return user
+
+
+def _start_session(session: Session, user_id: uuid.UUID, old_token: str | None) -> str:
+    """Always create a new session, and end the one this browser had before."""
+    if old_token:
+        auth.revoke_token(session, old_token, "web_session")
+    return auth.issue_token(session, user_id, "web_session")[0]
+
+
+def _set_cookie(response: Response, token: str) -> None:
+    lifetime = int(auth.LIFETIMES["web_session"].total_seconds())
+    response.set_cookie(SESSION_COOKIE, token, max_age=lifetime, **COOKIE_OPTIONS)
+
+
+@web_router.post("/auth/signup", status_code=201)
+def signup(body: SignupRequest, response: Response, old_token: SessionToken) -> Profile:
+    """Create an account and log in."""
+    user = User(
+        **body.model_dump(exclude={"password"}), password_hash=auth.hash_password(body.password)
+    )
+    try:
+        with transaction() as session:
+            session.add(user)
+            session.flush()
+            token = _start_session(session, user.id, old_token)
+    except IntegrityError as error:
+        # The constraint decides, so two signups at the same moment are handled too.
+        if error.orig.diag.constraint_name != "uq_users_email":
+            raise
+        raise HTTPException(409, "This email is already registered") from None
+    _set_cookie(response, token)
+    return Profile.model_validate(user)
+
+
+@web_router.post("/auth/login")
+def login(body: LoginRequest, response: Response, old_token: SessionToken) -> Profile:
+    with transaction() as session:
+        user = session.scalar(select(User).where(User.email == body.email))
+    # Checked between two transactions, so no connection waits for the slow hashing.
+    if not auth.password_matches(body.password, user.password_hash if user else None):
+        raise HTTPException(401, "Incorrect email or password")
+    with transaction() as session:
+        token = _start_session(session, user.id, old_token)
+    _set_cookie(response, token)
+    return Profile.model_validate(user)
+
+
+@web_router.post("/auth/logout", status_code=204)
+def logout(response: Response, token: SessionToken) -> None:
+    """End this browser's session. Also succeeds if there is none."""
+    if token:
+        with transaction() as session:
+            auth.revoke_token(session, token, "web_session")
+    response.delete_cookie(SESSION_COOKIE, **COOKIE_OPTIONS)
+
+
+@web_router.get("/profile")
+def read_profile(token: SessionToken) -> Profile:
+    with transaction() as session:
+        return Profile.model_validate(_signed_in_user(session, token))
+
+
+@web_router.patch("/profile")
+def update_profile(body: ProfileUpdate, token: SessionToken) -> Profile:
+    """Change the fields that were sent. null clears the address or budget."""
+    with transaction() as session:
+        user = _signed_in_user(session, token)
+        for name, value in body.model_dump(exclude_unset=True).items():
+            setattr(user, name, value)
+    return Profile.model_validate(user)
+
+
+@web_router.post("/auth/mcp-token")
+def create_mcp_token(session_token: SessionToken) -> McpToken:
+    """Create a personal token for MCP clients. It replaces the previous one."""
+    with transaction() as session:
+        user = _signed_in_user(session, session_token)
+        token, expires_at = auth.replace_mcp_token(session, user.id)
+    return McpToken(token=token, expires_at=expires_at)
+
+
+@evaluation_router.post("/eval/token")
+def create_evaluation_token(body: EvaluationRequest) -> EvaluationToken:
+    """Create a new user with this profile and return an MCP token for it.
+
+    The assessment defines this contract. The user has no email or password, so nobody
+    can log in as them.
+    """
+    user = User(**body.model_dump())
+    with transaction() as session:
+        session.add(user)
+        session.flush()
+        token, _ = auth.issue_token(session, user.id, "mcp")
+    return EvaluationToken(token=token)

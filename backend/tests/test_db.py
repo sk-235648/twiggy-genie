@@ -4,6 +4,7 @@ They check that this project uses SQLAlchemy correctly, not how PostgreSQL behav
 That needs a real database: see test_catalogue_db.py.
 """
 
+import re
 import subprocess
 import sys
 import traceback
@@ -390,11 +391,13 @@ def test_migrations_create_exactly_what_the_models_describe(capsys):
 
     capsys.readouterr()
     run_alembic("upgrade", "head", "--sql")
-    # Everything after the comment, except the final version number and COMMIT.
-    migrated = capsys.readouterr().out.split("-- Running upgrade  -> 0001")[1]
-    migrated = migrated.split("INSERT INTO alembic_version")[0]
+    # Each migration follows a comment and ends by saving its version number.
+    migrations = re.split(r"-- Running upgrade .*", capsys.readouterr().out)[1:]
+    assert len(migrations) == 2
+    migrated = "\n".join(re.split(r"(INSERT INTO|UPDATE) alembic_version", m)[0] for m in migrations)
 
-    tables = (models.Restaurant.__table__, models.Dish.__table__)
+    tables = models.Base.metadata.sorted_tables
+    assert {table.name for table in tables} == {"restaurants", "dishes", "users", "access_tokens"}
     statements = [CreateTable(table) for table in tables]
     statements += [CreateIndex(index) for table in tables for index in table.indexes]
     dialect = postgresql.dialect()

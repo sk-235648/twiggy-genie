@@ -7,60 +7,20 @@ real database. All work happens in temporary schemas that are dropped afterwards
 import contextlib
 import io
 import json
-import uuid
 from decimal import Decimal
 
 import pytest
 from alembic import command
-from alembic.config import Config
 from alembic.util import CommandError
-from sqlalchemy import event, inspect, select, text
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy import select, text
+from sqlalchemy.exc import IntegrityError
 
-from app import db, seed
-from app.config import BACKEND_DIR
-from app.models import Dish
+from app import auth, db, seed
+from app.models import Dish, User
+from database import migrate, table_names, temporary_schema
 
-
-@contextlib.contextmanager
-def temporary_schema(url):
-    """Yield an engine that sees only a new, empty schema, and drop the schema at the end."""
-    schema = f"test_{uuid.uuid4().hex}"
-    engine = db.create_database_engine(url, pool_size=1, max_overflow=0, pool_timeout=10)
-
-    # First in line, so that SQLAlchemy also takes this schema as the default one.
-    @event.listens_for(engine, "connect", insert=True)
-    def use_schema(connection, _record):
-        connection.autocommit = True
-        connection.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
-        connection.execute(f"SET search_path TO {schema}")
-        connection.autocommit = False
-
-    try:
-        with engine.connect():
-            pass
-    except DBAPIError as error:
-        reason = db.safe_reason(error)  # the original message contains the hostname
-        pytest.fail(f"Cannot use the test database: {reason}", pytrace=False)
-    try:
-        yield engine
-    finally:
-        with engine.begin() as connection:
-            connection.execute(text(f"DROP SCHEMA {schema} CASCADE"))
-        engine.dispose()
-
-
-def migrate(engine, action, *arguments):
-    """Run an Alembic command on the test database, the same way as on the real one."""
-    config = Config(BACKEND_DIR / "alembic.ini")
-    with engine.connect() as connection:
-        config.attributes["connection"] = connection
-        action(config, *arguments)
-
-
-def table_names(engine):
-    with engine.connect() as connection:
-        return set(inspect(connection).get_table_names())
+CATALOGUE = {"alembic_version", "restaurants", "dishes"}
+EVERYTHING = CATALOGUE | {"users", "access_tokens"}
 
 
 # Migration
@@ -82,14 +42,16 @@ def test_migration_refuses_unexpected_tables_then_runs_both_ways(empty_database)
     with engine.begin() as connection:
         connection.execute(text("DROP TABLE unexpected"))
 
+    migrate(engine, command.upgrade, "0001")
+    assert table_names(engine) == CATALOGUE
     migrate(engine, command.upgrade, "head")
-    assert table_names(engine) == {"alembic_version", "restaurants", "dishes"}
+    assert table_names(engine) == EVERYTHING
     migrate(engine, command.check)  # fails if the models and the tables differ
 
     migrate(engine, command.downgrade, "base")
     assert table_names(engine) == {"alembic_version"}
     migrate(engine, command.upgrade, "head")
-    assert table_names(engine) == {"alembic_version", "restaurants", "dishes"}
+    assert table_names(engine) == EVERYTHING
 
 
 # Seeding
@@ -117,6 +79,30 @@ def rows(table, columns="*"):
     with db.transaction() as session:
         result = session.execute(text(f"SELECT {columns} FROM {table} ORDER BY id"))
         return [dict(row) for row in result.mappings()]
+
+
+def test_adding_and_removing_accounts_leaves_the_catalogue_untouched(test_url, monkeypatch):
+    if not seed.DATASET_DIR.is_dir():
+        pytest.skip("the official dataset is not in data/raw/")
+    with temporary_schema(test_url) as engine:
+        monkeypatch.setattr(db, "get_engine", lambda: engine)
+        migrate(engine, command.upgrade, "0001")
+        assert seed.main([]) == 0
+        # xmin changes when a row is rewritten, even with the same values.
+        before = rows("restaurants", "*, xmin::text"), rows("dishes", "*, xmin::text")
+        assert (len(before[0]), len(before[1])) == (120, 3000)
+
+        migrate(engine, command.upgrade, "0002")
+        with db.transaction() as session:
+            user = User(diet="veg", city="Pune", allergens=[])
+            session.add(user)
+            session.flush()
+            auth.issue_token(session, user.id, "mcp")
+        assert (rows("restaurants", "*, xmin::text"), rows("dishes", "*, xmin::text")) == before
+
+        migrate(engine, command.downgrade, "0001")
+        assert table_names(engine) == CATALOGUE
+        assert (rows("restaurants", "*, xmin::text"), rows("dishes", "*, xmin::text")) == before
 
 
 def test_first_seed_adds_everything(first_seed):

@@ -10,7 +10,12 @@ Twiggy Genie is an AI-powered food ordering assistant for Twiggy. It will connec
 
 ## Status
 
-Under development. The backend currently provides its FastAPI foundation, a health endpoint and the restaurant and dish catalogue in PostgreSQL, loaded from the official dataset; the components above are not implemented yet.
+Under development. The backend currently provides:
+
+- the restaurant and dish catalogue in PostgreSQL, loaded from the official dataset
+- accounts, user profiles and access tokens, including the evaluation token endpoint
+
+Not implemented yet: restaurant search, carts, orders, the MCP server and the web application. MCP tokens can already be created and checked, but there is no `/mcp` endpoint that accepts them.
 
 ## Backend
 
@@ -117,6 +122,95 @@ Two decisions about restaurants:
 - **`is_open` alone decides whether a restaurant can take orders.** `open_hours` is kept as information to display. The dataset provides both, but enforcing the hours would make every restaurant unavailable from 02:00 to 10:00 India time.
 - **Descriptions are untrusted.** Some contain instructions aimed at AI models. They are stored as they are and must only ever be treated as data.
 
+### Accounts and tokens
+
+| Endpoint | Purpose | Needs |
+| --- | --- | --- |
+| `POST /api/auth/signup` | Create an account and log in | |
+| `POST /api/auth/login` | Log in | |
+| `POST /api/auth/logout` | End this browser's session | |
+| `GET /api/profile` | Read the profile | Session cookie |
+| `PATCH /api/profile` | Change the profile fields that are sent | Session cookie |
+| `POST /api/auth/mcp-token` | Create a personal token for MCP clients | Session cookie |
+| `POST /api/eval/token` | Create an evaluation user and its MCP token | |
+
+#### Profile fields
+
+| Field | Required | Rules |
+| --- | --- | --- |
+| `email` | At signup | Stored in lowercase, unique, cannot be changed |
+| `password` | At signup | 8 to 128 characters, stored only as an Argon2id hash |
+| `diet` | Yes | `veg`, `jain`, `eggetarian` or `nonveg`. Clear spellings such as `Vegetarian` and `non-veg` are accepted. Diets that cannot be enforced, such as `vegan`, are refused |
+| `city` | Yes | Old names such as Bangalore are converted. Unknown cities are kept |
+| `allergens` | No | The catalogue knows `dairy`, `egg`, `gluten`, `peanut`, `shellfish`, `soy` and `tree_nut`. Common names are converted, and `nuts` means both `peanut` and `tree_nut` |
+| `address` | No | Up to 500 characters |
+| `budget` | No | Whole rupees. `0` is a real budget, different from none |
+
+In a `PATCH` request, a field that is not sent stays as it is. `null` clears `address` or `budget` and is refused for the others. Fields such as `user_id` are refused.
+
+```http
+POST /api/auth/signup
+{"email": "you@example.com", "password": "<your password>", "diet": "veg", "city": "Pune", "allergens": ["Peanuts"]}
+
+201 Created
+{"email": "you@example.com", "city": "Pune", "address": null, "diet": "veg", "allergens": ["peanut"], "budget": null}
+```
+
+#### Evaluation tokens
+
+`POST /api/eval/token` is public. Every call creates a new user, also for the same profile, and returns a token for the MCP server. `budget` and `allergens` can be left out, and unknown fields are ignored. Evaluation users have no email or password, so nobody can log in as them.
+
+```http
+POST /api/eval/token
+{"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}
+
+200 OK
+{"token": "<token>"}
+```
+
+#### Sessions and tokens
+
+| Token | Lifetime | Ends early |
+| --- | --- | --- |
+| Web session | 7 days | On logout, or when the same browser logs in again |
+| Personal MCP token | 90 days | When the user creates a new one |
+| Evaluation token | 90 days | Never |
+
+- Tokens are random and shown only once. The database stores their SHA-256 hashes. Revoking a token deletes its row.
+- Each token has one purpose. A session cookie is not accepted as an MCP token, or the other way round.
+- The session cookie is `HttpOnly`, `Secure` and `SameSite=Lax`.
+- Requests that change something with the cookie must carry `Sec-Fetch-Site: same-origin`, which browsers add by themselves on our own pages. All others get a 403, including requests without the header. This protects against cross-site request forgery. The evaluation endpoint uses no cookie and needs no such header.
+- The web application will forward `/api/*` to the backend with a Next.js rewrite, so that browsers see a single website. There is deliberately no CORS configuration.
+
+#### Try it locally
+
+Open http://localhost:8000/docs in Chrome or Edge, which accept the `Secure` cookie on `localhost` without HTTPS. Safari does not. Browsers from before March 2023 do not send `Sec-Fetch-Site` and cannot log in. The evaluation endpoint also works from PowerShell:
+
+```powershell
+$body = '{"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}'
+Invoke-RestMethod http://localhost:8000/api/eval/token -Method Post -ContentType "application/json" -Body $body
+```
+
+Each call creates a user in the database that `DATABASE_URL` points to.
+
+#### Decisions for ordering
+
+These rules are not implemented yet. They record how carts and orders must use the profile.
+
+- **Unknown allergens are kept, never dropped.** The catalogue has no information about, for example, `sesame`. No dish can be called safe for such a user, so ordering must refuse and explain why.
+- **Allergen checks use only the `allergens` column**, never dish names or descriptions.
+- **Four budget rules stay separate:**
+  - The profile `budget` is a default.
+  - A limit stated in a request, such as "under 300", must be enforced, whatever the default is.
+  - Going above the default needs the user's explicit permission.
+  - An order above ₹2,000 needs an additional confirmation in every case.
+
+#### Known limitations
+
+- There is no password reset or email verification, because the application sends no email. Signup therefore reveals whether an email is already registered. Login does not.
+- Login, signup and evaluation requests are not rate limited yet. A limit belongs in Vercel's firewall, because each serverless instance would only count its own requests. It must not block the evaluation endpoint.
+- Expired tokens are refused but stay in the database.
+
 ### Test
 
 From `backend/`:
@@ -138,3 +232,4 @@ The tests never use the real database. The application's connection strings are 
 | 2026-12-26 | Claude Code (Claude Opus 5.6) | Python 3.12 alignment: version pin, setup instructions, and test runs on Python 3.12. |
 | 2026-12-26 | Claude Code (Claude Opus 5.6) | PostgreSQL foundation: design, connection and transaction handling, Alembic setup, connectivity check, tests and documentation. |
 | 2026-12-26 | Claude Code (Claude Opus 5.6) | Restaurant and dish catalogue: data model, migration, dataset seeding and verification, isolated integration tests and documentation. |
+| 2026-12-26 | Claude Code (Claude Opus 5.6) | Accounts, profiles and tokens: design, endpoints, migration, security checks, tests and documentation. |
