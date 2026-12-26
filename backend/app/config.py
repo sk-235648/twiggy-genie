@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     # PostgreSQL connection strings. Empty means not configured; app/db.py checks them on use.
     database_url: SecretStr = SecretStr("")  # pooled, for the application
     direct_database_url: SecretStr = SecretStr("")  # direct, for migrations only
+    test_database_url: SecretStr = SecretStr("")  # a separate Neon branch, for tests only
 
 
 settings = Settings()

@@ -1,8 +1,7 @@
 """Unit tests for the database foundation. They use a fake driver and invented credentials.
 
 They check that this project uses SQLAlchemy correctly, not how PostgreSQL behaves.
-Constraints, locking and concurrent orders need integration tests against a real,
-isolated PostgreSQL database, which will be added together with the tables.
+That needs a real database: see test_catalogue_db.py.
 """
 
 import subprocess
@@ -13,12 +12,15 @@ from unittest.mock import MagicMock
 import alembic.config
 import psycopg
 import pytest
+from psycopg.errors import UndefinedTable, UniqueViolation
 from pydantic import ValidationError
 from sqlalchemy import make_url
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.pool import QueuePool
+from sqlalchemy.schema import CreateIndex, CreateTable
 
-from app import check_db, db
+from app import check_db, db, models
 from app.config import BACKEND_DIR, Settings
 
 USER, PASSWORD = "fake_user", "fake-pa/ss@word%"
@@ -296,6 +298,17 @@ def test_connection_failures_are_described_in_fixed_words(message, reason):
     assert db.safe_reason(error) == reason
 
 
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (UndefinedTable(DRIVER_MESSAGE), "the tables do not exist yet, so run the migrations first"),
+        (UniqueViolation(DRIVER_MESSAGE), "the database refused the request (UniqueViolation)"),
+    ],
+)
+def test_refused_statements_are_described_without_details(error, reason):
+    assert db.safe_reason(ProgrammingError("SELECT 1", None, error)) == reason
+
+
 def test_unexpected_errors_are_named_but_not_quoted():
     assert db.safe_reason(KeyError(PASSWORD)) == "unexpected error (KeyError)"
 
@@ -366,6 +379,27 @@ def test_migration_setup_loads_offline_without_credentials(configure, driver_cal
     run_alembic("upgrade", "head", "--sql")  # Only prints SQL.
 
     assert driver_calls == []
+
+
+def test_migrations_create_exactly_what_the_models_describe(capsys):
+    """Compares the SQL, including CHECK constraints, which "alembic check" ignores."""
+
+    def parts(sql):
+        lines = (line.strip().rstrip(",;") for line in sql.splitlines())
+        return sorted(line for line in lines if line)
+
+    capsys.readouterr()
+    run_alembic("upgrade", "head", "--sql")
+    # Everything after the comment, except the final version number and COMMIT.
+    migrated = capsys.readouterr().out.split("-- Running upgrade  -> 0001")[1]
+    migrated = migrated.split("INSERT INTO alembic_version")[0]
+
+    tables = (models.Restaurant.__table__, models.Dish.__table__)
+    statements = [CreateTable(table) for table in tables]
+    statements += [CreateIndex(index) for table in tables for index in table.indexes]
+    dialect = postgresql.dialect()
+    described = "\n".join(str(statement.compile(dialect=dialect)) for statement in statements)
+    assert parts(migrated) == parts(described)
 
 
 def test_alembic_ini_contains_no_connection_string():

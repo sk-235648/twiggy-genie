@@ -9,9 +9,10 @@ from contextlib import contextmanager, suppress
 from functools import lru_cache
 from typing import Any, Literal
 
+from psycopg.errors import UndefinedTable
 from pydantic import SecretStr
 from sqlalchemy import URL, Engine, MetaData, create_engine, make_url
-from sqlalchemy.exc import ArgumentError, DBAPIError
+from sqlalchemy.exc import ArgumentError, DBAPIError, OperationalError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import settings
@@ -39,11 +40,15 @@ class DatabaseConfigError(RuntimeError):
 
 
 def database_url(name: UrlName) -> URL:
-    """Read a connection string and select the psycopg 3 driver.
+    """Return one of the application's connection strings, ready for SQLAlchemy."""
+    return parse_url(name, getattr(settings, name.lower()))
+
+
+def parse_url(name: str, secret: SecretStr) -> URL:
+    """Check a connection string and select the psycopg 3 driver.
 
     Everything else, including sslmode and channel_binding, is kept as given.
     """
-    secret: SecretStr = getattr(settings, name.lower())
     value = secret.get_secret_value().strip()
     if not value:
         raise DatabaseConfigError(f"{name} is not set")
@@ -107,7 +112,7 @@ def transaction() -> Iterator[Session]:
 
 
 def safe_reason(error: Exception) -> str:
-    """Describe a connection failure in fixed words.
+    """Describe a database failure in fixed words.
 
     Driver messages can contain hostnames and usernames, so they are never repeated.
     """
@@ -115,6 +120,10 @@ def safe_reason(error: Exception) -> str:
         return str(error)
     if not isinstance(error, DBAPIError):
         return f"unexpected error ({type(error).__name__})"
+    if isinstance(error.orig, UndefinedTable):
+        return "the tables do not exist yet, so run the migrations first"
+    if not isinstance(error, OperationalError):
+        return f"the database refused the request ({type(error.orig).__name__})"
     message = str(error.orig).lower()
     for clue, reason in (
         ("timeout", "the connection timed out"),
