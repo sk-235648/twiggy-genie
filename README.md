@@ -14,8 +14,9 @@ Under development. The backend currently provides:
 
 - the restaurant and dish catalogue in PostgreSQL, loaded from the official dataset
 - accounts, user profiles and access tokens, including the evaluation token endpoint
+- restaurant search and menus that respect each user's diet and allergens, with delivery estimates
 
-Not implemented yet: restaurant search, carts, orders, the MCP server and the web application. MCP tokens can already be created and checked, but there is no `/mcp` endpoint that accepts them.
+Not implemented yet: carts, orders, the MCP server and the web application. MCP tokens can already be created and checked, but there is no `/mcp` endpoint that accepts them.
 
 ## Backend
 
@@ -197,8 +198,7 @@ Each call creates a user in the database that `DATABASE_URL` points to.
 
 These rules are not implemented yet. They record how carts and orders must use the profile.
 
-- **Unknown allergens are kept, never dropped.** The catalogue has no information about, for example, `sesame`. No dish can be called safe for such a user, so ordering must refuse and explain why.
-- **Allergen checks use only the `allergens` column**, never dish names or descriptions.
+- **Carts and orders must check every dish again** with the rules in [Who may have which dish](#who-may-have-which-dish), using the profile at that moment. For an unknown allergen, ordering must refuse and explain why.
 - **Four budget rules stay separate:**
   - The profile `budget` is a default.
   - A limit stated in a request, such as "under 300", must be enforced, whatever the default is.
@@ -210,6 +210,76 @@ These rules are not implemented yet. They record how carts and orders must use t
 - There is no password reset or email verification, because the application sends no email. Signup therefore reveals whether an email is already registered. Login does not.
 - Login, signup and evaluation requests are not rate limited yet. A limit belongs in Vercel's firewall, because each serverless instance would only count its own requests. It must not block the evaluation endpoint.
 - Expired tokens are refused but stay in the database.
+
+### Restaurant search and menus
+
+| Endpoint | MCP tool | Purpose | Needs |
+| --- | --- | --- | --- |
+| `GET /api/restaurants` | `search_restaurants` | Find restaurants with suitable dishes | Session cookie |
+| `GET /api/restaurants/{restaurant_id}/menu` | `get_menu` | Show one menu | Session cookie |
+
+Search always covers the city in the user's profile, because orders are delivered there.
+
+#### Filters
+
+All are optional query parameters. **One and the same dish must meet all of them**, so a cheap dish and a spicy dish do not add up to a match for "cheap and spicy".
+
+| Filter | Rules | Menu |
+| --- | --- | --- |
+| `dish` | Words that must all appear in the dish name or cuisine | Yes |
+| `max_price` | Whole rupees, inclusive. "Within 300" is `300`, "under 300" is `299`. `0` is a real limit | Yes |
+| `vegetarian_only`, `jain_only` | Stricter than the profile, for this request | Yes |
+| `exclude_allergens` | Added to the profile's allergens. Repeat the parameter for several | Yes |
+| `min_spice`, `max_spice` | 0 to 5 | Yes |
+| `max_eta_minutes` | Preparation plus travel | Yes |
+| `restaurant` | Words that must all appear in the restaurant's name | |
+| `cuisine` | One of the eight cuisines in the dataset | |
+| `min_rating` | Restaurant rating, 0 to 5 | |
+| `sort_by` | `rating` (default), `price` or `eta` | |
+| `limit` | 1 to 20 restaurants, default 5. A city has at most 20, so there are no pages | |
+
+Unknown filters, invalid values and contradictions such as `min_spice` above `max_spice` are refused with a 422. Nothing is ignored, because a misspelled `exclude_allergens` could otherwise lead to an unsafe recommendation. An empty result is a normal answer: its `note` says why nothing fits, and no filter is relaxed.
+
+#### Who may have which dish
+
+[`app/eligibility.py`](backend/app/eligibility.py) decides this in code, for search, menus and later for carts and orders. It uses only `veg_type`, `jain_friendly` and `allergens`, never names or descriptions.
+
+| Diet | Allowed dishes |
+| --- | --- |
+| `veg` | `veg` |
+| `jain` | `veg` that is also Jain-friendly |
+| `eggetarian` | `veg` and `egg` |
+| `nonveg` | All |
+
+- The profile always applies. Filters can only add restrictions.
+- Allergens apply to every diet. A dish with the type `egg` counts as containing egg, even if its allergen list omits it.
+- An allergen that the catalogue does not know, such as `sesame`, conflicts with every dish, because nothing can be confirmed.
+- Unsuitable dishes are never among the results. A search counts them by reason in `excluded_by_profile`. A menu lists them in `unsuitable_dishes`, while dishes that only miss a filter are counted in `filtered_out`.
+- Closed restaurants are never offered. A search names them in `closed_restaurants` if they would match. The menu of a closed restaurant, or of one in another city, has `can_order: false` and no delivery estimates.
+
+#### Budget
+
+`price_rule` in every answer says which rule was used:
+
+| `price_rule` | When | Effect |
+| --- | --- | --- |
+| `max_price` | The request has a `max_price` | Dearer dishes are left out |
+| `usual_budget` | No `max_price`, but the profile has a budget, including `0` | Dishes within the budget come first, before the chosen order. Dearer ones follow, marked `within_usual_budget: false` |
+| `none` | Neither | No price rule |
+
+These rules look at single dishes. Limits for a whole cart come with ordering.
+
+#### Delivery estimates
+
+`eta_minutes = prep_minutes + distance / 25 km/h`, with the travel time rounded up to whole minutes. The distance is a straight line (haversine formula) from a fixed city centre:
+
+| City | Latitude, longitude | City | Latitude, longitude |
+| --- | --- | --- | --- |
+| Bengaluru | 12.9716, 77.5946 | Hyderabad | 17.3850, 78.4867 |
+| Chennai | 13.0827, 80.2707 | Mumbai | 19.0760, 72.8777 |
+| Delhi | 28.6139, 77.2090 | Pune | 18.5204, 73.8567 |
+
+Profiles have no coordinates, so the street address does not change the estimate. The speed is an assumption for city traffic. Every dish has its own estimate, and `fastest_eta_minutes` of a restaurant is the lowest among its matching dishes.
 
 ### Test
 
@@ -223,6 +293,8 @@ The unit tests need no database or configuration. The integration tests use a re
 
 The tests never use the real database. The application's connection strings are blanked while they run, and before connecting they check that `TEST_DATABASE_URL` belongs to a different Neon endpoint than both `DATABASE_URL` and `DIRECT_DATABASE_URL`. If that cannot be confirmed, for example because one of them is missing, the integration tests fail without connecting. All their work happens in temporary schemas that are removed at the end.
 
+One test takes the 40 profiles from `intents.json` and compares search results and menus with a separate calculation from the raw files. It verifies the catalogue and the eligibility rules only. It is not the evaluation of the finished agent, which does not exist yet.
+
 ## AI usage log
 
 | Date | Tool | Used for |
@@ -233,3 +305,4 @@ The tests never use the real database. The application's connection strings are 
 | 2026-12-26 | Claude Code (Claude Opus 5.6) | PostgreSQL foundation: design, connection and transaction handling, Alembic setup, connectivity check, tests and documentation. |
 | 2026-12-26 | Claude Code (Claude Opus 5.6) | Restaurant and dish catalogue: data model, migration, dataset seeding and verification, isolated integration tests and documentation. |
 | 2026-12-26 | Claude Code (Claude Opus 5.6) | Accounts, profiles and tokens: design, endpoints, migration, security checks, tests and documentation. |
+| 2026-12-26 | Claude Code (Claude Opus 5.6) | Restaurant search and menus: eligibility rules, filters, budget preference, delivery estimates, tests and documentation. |

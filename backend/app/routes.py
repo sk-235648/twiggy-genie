@@ -1,15 +1,15 @@
-"""REST endpoints for accounts, profiles and evaluation tokens."""
+"""REST endpoints for accounts, profiles, evaluation tokens and the catalogue."""
 
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.security import APIKeyCookie
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import auth
+from app import auth, catalogue
 from app.db import transaction
 from app.models import User
 from app.profiles import (
@@ -132,6 +132,30 @@ def create_mcp_token(session_token: SessionToken) -> McpToken:
         user = _signed_in_user(session, session_token)
         token, expires_at = auth.replace_mcp_token(session, user.id)
     return McpToken(token=token, expires_at=expires_at)
+
+
+@web_router.get("/restaurants")
+def search_restaurants(
+    filters: Annotated[catalogue.SearchFilters, Query()], token: SessionToken
+) -> catalogue.SearchResult:
+    """Find restaurants in the user's city with dishes that fit the profile and all filters."""
+    with transaction() as session:
+        return catalogue.search(session, _signed_in_user(session, token), filters)
+
+
+@web_router.get("/restaurants/{restaurant_id}/menu")
+def read_menu(
+    restaurant_id: catalogue.RestaurantId,
+    filters: Annotated[catalogue.DishFilters, Query()],
+    token: SessionToken,
+) -> catalogue.MenuResult:
+    """Show one menu. Dishes that conflict with the user's profile are listed separately."""
+    with transaction() as session:
+        user = _signed_in_user(session, token)
+        menu = catalogue.get_menu(session, user, restaurant_id, filters)
+    if menu is None:
+        raise HTTPException(404, "Restaurant not found")
+    return menu
 
 
 @evaluation_router.post("/eval/token")

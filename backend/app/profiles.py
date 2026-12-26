@@ -100,6 +100,7 @@ def _not_a_boolean(value: Any) -> Any:
 
 # PostgreSQL cannot store the NUL character.
 NO_NUL = r"^[^\x00]*$"
+NOT_BOOLEAN = BeforeValidator(_not_a_boolean)
 
 DietField = Annotated[Diet, BeforeValidator(_diet)]
 CityField = Annotated[
@@ -117,7 +118,7 @@ AllergensField = Annotated[
     AfterValidator(_allergens),
 ]
 # Whole rupees. The upper limit is the largest number the column can hold.
-BudgetField = Annotated[int, BeforeValidator(_not_a_boolean), Field(ge=0, le=2_147_483_647)]
+BudgetField = Annotated[int, Field(ge=0, le=2_147_483_647), NOT_BOOLEAN]
 EmailField = Annotated[
     str,
     StringConstraints(
