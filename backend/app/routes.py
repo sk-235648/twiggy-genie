@@ -1,4 +1,4 @@
-"""REST endpoints for accounts, profiles, evaluation tokens and the catalogue."""
+"""REST endpoints for accounts, profiles, evaluation tokens, the catalogue and carts."""
 
 import uuid
 from typing import Annotated
@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import auth, catalogue
+from app import auth, cart, catalogue
 from app.db import transaction
 from app.models import User
 from app.profiles import (
@@ -45,6 +45,11 @@ async def same_origin_only(request: Request) -> None:
 
 # Endpoints for browsers use the session cookie. The evaluation endpoint uses no cookie.
 web_router = APIRouter(prefix="/api", dependencies=[Depends(no_store), Depends(same_origin_only)])
+commerce_router = APIRouter(
+    prefix="/api",
+    dependencies=[Depends(no_store), Depends(same_origin_only)],
+    responses={code: {"model": cart.CommerceProblem} for code in (404, 409)},
+)
 evaluation_router = APIRouter(prefix="/api", dependencies=[Depends(no_store)])
 
 
@@ -156,6 +161,48 @@ def read_menu(
     if menu is None:
         raise HTTPException(404, "Restaurant not found")
     return menu
+
+
+# Carts
+
+
+@commerce_router.get("/cart")
+def read_cart(token: SessionToken) -> cart.CartInfo:
+    """Show the cart with current prices, and everything that prevents ordering it."""
+    with transaction() as session:
+        return cart.view(session, _signed_in_user(session, token))
+
+
+@commerce_router.post("/cart/items")
+def change_cart(body: cart.CartChange, token: SessionToken) -> cart.CartInfo:
+    """Add, set, remove or replace one dish."""
+    with transaction() as session:
+        return cart.change_item(session, _signed_in_user(session, token), body)
+
+
+@commerce_router.put("/cart/items/{dish_id}")
+def set_quantity(
+    dish_id: cart.DishId, body: cart.QuantityUpdate, token: SessionToken
+) -> cart.CartInfo:
+    """Set how many portions of a dish are in the cart. 0 removes it."""
+    with transaction() as session:
+        user = _signed_in_user(session, token)
+        return cart.set_quantity(session, user, dish_id, body.quantity)
+
+
+@commerce_router.patch("/cart")
+def set_restrictions(body: cart.RestrictionsUpdate, token: SessionToken) -> cart.CartInfo:
+    """Set the restrictions of this order. The user can also loosen them here."""
+    with transaction() as session:
+        user = _signed_in_user(session, token)
+        return cart.set_restrictions(session, user, body.model_dump(exclude_unset=True))
+
+
+@commerce_router.delete("/cart")
+def clear_cart(token: SessionToken) -> cart.CartInfo:
+    """Remove all items and restrictions."""
+    with transaction() as session:
+        return cart.clear(session, _signed_in_user(session, token))
 
 
 @evaluation_router.post("/eval/token")

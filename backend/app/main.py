@@ -10,10 +10,11 @@ from pydantic import BaseModel
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.routing import Route
 
+from app.cart import CommerceError
 from app.config import settings
 from app.db import DatabaseConfigError, safe_reason
 from app.mcp_server import create_mcp_app
-from app.routes import evaluation_router, web_router
+from app.routes import commerce_router, evaluation_router, web_router
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,15 @@ async def invalid_request(request: Request, error: RequestValidationError) -> JS
     """Say what is wrong. FastAPI's own version repeats the submitted values, even passwords."""
     problems = [{key: problem[key] for key in ("type", "loc", "msg")} for problem in error.errors()]
     return JSONResponse({"detail": problems}, status_code=422)
+
+
+async def refused_by_rules(request: Request, error: CommerceError) -> JSONResponse:
+    """Say why a cart or order was refused. The code is for programs, the text for people."""
+    return JSONResponse(
+        {"detail": str(error), "code": error.code},
+        status_code=404 if error.code.endswith(("_not_found", "_not_in_cart")) else 409,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 async def database_failure(request: Request, error: Exception) -> JSONResponse:
@@ -61,10 +71,12 @@ def create_app() -> FastAPI:
         redirect_slashes=False,  # /mcp/ must not redirect to /mcp
     )
     app.add_exception_handler(RequestValidationError, invalid_request)
+    app.add_exception_handler(CommerceError, refused_by_rules)
     app.add_exception_handler(SQLAlchemyError, database_failure)
     app.add_exception_handler(DatabaseConfigError, database_failure)
     app.include_router(health_router)
     app.include_router(web_router)
+    app.include_router(commerce_router)
     app.include_router(evaluation_router)
     # One exact route. Mounting the MCP application at "/" would hide the REST API's own errors.
     app.router.routes.append(Route("/mcp", endpoint=mcp_app))

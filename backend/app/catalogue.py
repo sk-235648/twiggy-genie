@@ -22,7 +22,7 @@ from pydantic import (
 from sqlalchemy import ColumnElement, select
 from sqlalchemy.orm import Session, defer
 
-from app.eligibility import conflicts, known_allergens
+from app.eligibility import conflicts, known_allergens, requested_diet
 from app.models import ALLERGENS, Allergen, Diet, Dish, Restaurant, User
 from app.profiles import NOT_BOOLEAN, AllergensField, BudgetField
 
@@ -44,6 +44,10 @@ CITY_CENTRES = {
 }
 SPEED_KMH = 25
 EARTH_RADIUS_KM = 6371
+
+# Descriptions contain text written to manipulate AI models. With this option they are not
+# loaded, and trying to read one raises an error.
+WITHOUT_DESCRIPTION = defer(Restaurant.description, raiseload=True)
 
 # A search shows this many dishes per restaurant. get_menu shows all of them.
 DISHES_PER_RESTAURANT = 3
@@ -293,9 +297,7 @@ def _load(session: Session, where: ColumnElement[bool]) -> dict[Restaurant, list
         select(Restaurant, Dish)
         .outerjoin(Dish, Dish.restaurant_id == Restaurant.id)
         .where(where)
-        # Descriptions contain text written to manipulate AI models. They are not loaded,
-        # and trying to read one raises an error.
-        .options(defer(Restaurant.description, raiseload=True))
+        .options(WITHOUT_DESCRIPTION)
     )
     menus: dict[Restaurant, list[Dish]] = {}
     for restaurant, dish in rows:
@@ -309,7 +311,7 @@ def _matches(
     restaurant: Restaurant, dish: Dish, eta: int | None, filters: DishFilters
 ) -> bool:
     """Whether this one dish meets every requested condition."""
-    diet: Diet = "jain" if filters.jain_only else "veg" if filters.vegetarian_only else "nonveg"
+    diet = requested_diet(filters.vegetarian_only, filters.jain_only)
     return (
         (filters.dish is None or _words(filters.dish) <= _words(f"{dish.name} {restaurant.cuisine}"))
         and (filters.max_price is None or dish.price <= filters.max_price)

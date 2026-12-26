@@ -16,8 +16,9 @@ Under development. The backend currently provides:
 - accounts, user profiles and access tokens, including the evaluation token endpoint
 - restaurant search and menus that respect each user's diet and allergens, with delivery estimates
 - an MCP server at `/mcp` with the tools `search_restaurants` and `get_menu`, authenticated per user
+- stored carts that respect the profile and the restrictions of the current order
 
-Not implemented yet: carts, orders, the other six MCP tools and the web application.
+Not implemented yet: orders, the other six MCP tools and the web application.
 
 ## Backend
 
@@ -331,3 +332,4 @@ One test takes the 40 profiles from `intents.json` and compares search results a
 | 2026-12-26 | Claude Code (Claude Opus 5.6) | Accounts, profiles and tokens: design, endpoints, migration, security checks, tests and documentation. |
 | 2026-12-26 | Claude Code (Claude Opus 5.6) | Restaurant search and menus: eligibility rules, filters, budget preference, delivery estimates, tests and documentation. |
 | 2026-12-26 | Claude Code (Claude Opus 5.6) | Authenticated MCP server: SDK review, two tools, strict arguments, tests with the official client and documentation. |
+| 2026-12-27 | Claude Code (Claude Opus 5.6) | Carts and guardrails: data model, migration, restrictions per order, REST endpoints, tests and documentation. |

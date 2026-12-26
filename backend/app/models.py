@@ -10,13 +10,14 @@ from sqlalchemy import (
     DateTime,
     Double,
     ForeignKey,
+    Index,
     LargeBinary,
     Numeric,
     SmallInteger,
     Text,
     func,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
 
@@ -28,6 +29,9 @@ ALLERGENS: tuple[Allergen, ...] = get_args(Allergen)
 Diet = Literal["veg", "jain", "eggetarian", "nonveg"]
 
 TokenPurpose = Literal["web_session", "mcp"]
+
+# The most portions of one dish in a cart.
+MAX_QUANTITY = 50
 
 
 def _sql_list(values: tuple[str, ...]) -> str:
@@ -133,3 +137,111 @@ class AccessToken(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class Cart(Base):
+    """A user's only cart, with the restrictions that apply to the order being prepared.
+
+    The row stays when the cart is emptied, so that version numbers are never used twice.
+    """
+
+    __tablename__ = "carts"
+    __table_args__ = (CheckConstraint("max_total >= 0", name="max_total"),)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    # Goes up with every change to the items or restrictions.
+    version: Mapped[int]
+    # The most that the whole order may cost in rupees. NULL means no limit was stated.
+    max_total: Mapped[int | None]
+    vegetarian_only: Mapped[bool]
+    jain_only: Mapped[bool]
+    exclude_allergens: Mapped[list[str]] = mapped_column(ARRAY(Text))
+
+
+class CartItem(Base):
+    """One dish in a cart. The restaurant and the price are always read from the catalogue."""
+
+    __tablename__ = "cart_items"
+    __table_args__ = (CheckConstraint(f"quantity BETWEEN 1 AND {MAX_QUANTITY}", name="quantity"),)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("carts.user_id", ondelete="CASCADE"), primary_key=True
+    )
+    dish_id: Mapped[str] = mapped_column(
+        ForeignKey("dishes.id", ondelete="RESTRICT"), primary_key=True
+    )
+    quantity: Mapped[int] = mapped_column(SmallInteger)
+    added_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class OrderConfirmation(Base):
+    """A preview that was shown to a user. Its ID is needed to place exactly that order."""
+
+    __tablename__ = "order_confirmations"
+    __table_args__ = (CheckConstraint("octet_length(fingerprint) = 32", name="fingerprint"),)
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    # Covers everything that the user agreed to. See app/orders.py.
+    fingerprint: Mapped[bytes] = mapped_column(LargeBinary)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Large orders need two confirmations. The first one is marked as approved, and the
+    # second one refers to it.
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    first_id: Mapped[str | None] = mapped_column(ForeignKey("order_confirmations.id"))
+
+
+class Order(Base):
+    """A placed order. Everything is copied, so later catalogue changes do not alter it.
+
+    There is no status column: app/orders.py calculates the status from the times.
+    """
+
+    __tablename__ = "orders"
+    __table_args__ = (
+        CheckConstraint("total > 0", name="total"),
+        CheckConstraint("eta_minutes > 0", name="eta_minutes"),
+        CheckConstraint("cancelled_at >= placed_at", name="cancelled_at"),
+        Index(None, "user_id", "placed_at"),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    # Unique, so the database itself refuses a second order for the same confirmation.
+    confirmation_id: Mapped[str] = mapped_column(
+        ForeignKey("order_confirmations.id"), unique=True
+    )
+    restaurant_id: Mapped[str] = mapped_column(ForeignKey("restaurants.id", ondelete="RESTRICT"))
+    restaurant_name: Mapped[str] = mapped_column(Text)
+    city: Mapped[str] = mapped_column(Text)
+    address: Mapped[str | None] = mapped_column(Text)
+    total: Mapped[int]  # whole rupees
+    eta_minutes: Mapped[int] = mapped_column(SmallInteger)
+    placed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    items: Mapped[list["OrderItem"]] = relationship(order_by="OrderItem.dish_id", lazy="selectin")
+
+
+class OrderItem(Base):
+    __tablename__ = "order_items"
+    __table_args__ = (
+        CheckConstraint("unit_price > 0", name="unit_price"),
+        CheckConstraint(f"quantity BETWEEN 1 AND {MAX_QUANTITY}", name="quantity"),
+    )
+
+    order_id: Mapped[str] = mapped_column(
+        ForeignKey("orders.id", ondelete="CASCADE"), primary_key=True
+    )
+    dish_id: Mapped[str] = mapped_column(
+        ForeignKey("dishes.id", ondelete="RESTRICT"), primary_key=True
+    )
+    name: Mapped[str] = mapped_column(Text)
+    unit_price: Mapped[int]  # whole rupees
+    quantity: Mapped[int] = mapped_column(SmallInteger)

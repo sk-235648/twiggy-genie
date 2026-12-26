@@ -393,11 +393,14 @@ def test_migrations_create_exactly_what_the_models_describe(capsys):
     run_alembic("upgrade", "head", "--sql")
     # Each migration follows a comment and ends by saving its version number.
     migrations = re.split(r"-- Running upgrade .*", capsys.readouterr().out)[1:]
-    assert len(migrations) == 2
+    assert len(migrations) == 3
     migrated = "\n".join(re.split(r"(INSERT INTO|UPDATE) alembic_version", m)[0] for m in migrations)
 
     tables = models.Base.metadata.sorted_tables
-    assert {table.name for table in tables} == {"restaurants", "dishes", "users", "access_tokens"}
+    assert {table.name for table in tables} == {
+        "restaurants", "dishes", "users", "access_tokens",
+        "carts", "cart_items", "order_confirmations", "orders", "order_items",
+    }
     statements = [CreateTable(table) for table in tables]
     statements += [CreateIndex(index) for table in tables for index in table.indexes]
     dialect = postgresql.dialect()

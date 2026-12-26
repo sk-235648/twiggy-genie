@@ -20,7 +20,8 @@ from app.models import Dish, User
 from database import migrate, table_names, temporary_schema
 
 CATALOGUE = {"alembic_version", "restaurants", "dishes"}
-EVERYTHING = CATALOGUE | {"users", "access_tokens"}
+ACCOUNTS = CATALOGUE | {"users", "access_tokens"}
+EVERYTHING = ACCOUNTS | {"carts", "cart_items", "order_confirmations", "orders", "order_items"}
 
 
 # Migration
@@ -98,6 +99,15 @@ def test_adding_and_removing_accounts_leaves_the_catalogue_untouched(test_url, m
             session.add(user)
             session.flush()
             auth.issue_token(session, user.id, "mcp")
+        assert (rows("restaurants", "*, xmin::text"), rows("dishes", "*, xmin::text")) == before
+
+        # Carts and orders are added to a database that already has users, and removed again.
+        users = rows("users", "*, xmin::text")
+        migrate(engine, command.upgrade, "0003")
+        assert table_names(engine) == EVERYTHING
+        migrate(engine, command.downgrade, "0002")
+        assert table_names(engine) == ACCOUNTS
+        assert rows("users", "*, xmin::text") == users
         assert (rows("restaurants", "*, xmin::text"), rows("dishes", "*, xmin::text")) == before
 
         migrate(engine, command.downgrade, "0001")

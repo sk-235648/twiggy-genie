@@ -16,6 +16,11 @@ ALLOWED_TYPES: dict[Diet, set[str]] = {
 }
 
 
+def requested_diet(vegetarian_only: bool, jain_only: bool) -> Diet:
+    """The diet that a request asks for, on top of the profile. "nonveg" adds nothing."""
+    return "jain" if jain_only else "veg" if vegetarian_only else "nonveg"
+
+
 def known_allergens(dish: Dish) -> list[str]:
     """The dish's recorded allergens. An egg dish contains egg even if its list omits it."""
     return sorted({*dish.allergens, *(["egg"] if dish.veg_type == "egg" else [])})

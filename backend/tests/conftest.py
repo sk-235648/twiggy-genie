@@ -21,6 +21,7 @@ config.settings = config.Settings()
 from alembic import command  # noqa: E402
 
 from app import db, seed  # noqa: E402
+from commerce import fill_catalogue  # noqa: E402
 from database import migrate, temporary_schema  # noqa: E402
 from isolation import isolated_url  # noqa: E402
 
@@ -43,4 +44,14 @@ def official_catalogue(test_url):
         patch.setattr(db, "get_engine", lambda: engine)
         with contextlib.redirect_stdout(io.StringIO()):
             assert seed.main([]) == 0
+        yield engine
+
+
+@pytest.fixture(scope="module")
+def kitchens(test_url):
+    """The application on a temporary schema with the small catalogue from commerce.py."""
+    with temporary_schema(test_url, connections=5) as engine, pytest.MonkeyPatch.context() as patch:
+        migrate(engine, command.upgrade, "head")
+        patch.setattr(db, "get_engine", lambda: engine)
+        fill_catalogue()
         yield engine
