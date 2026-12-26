@@ -12,7 +12,7 @@ from mcp import Client
 from psycopg import OperationalError as DriverError
 from sqlalchemy import create_engine
 
-from app import catalogue, config, db, mcp_server
+from app import cart, catalogue, config, db, mcp_server, orders
 from app.models import Dish, Restaurant, User
 from live_server import MODES, connect, live_server
 
@@ -84,14 +84,21 @@ async def call(client, tool, **arguments):
 
 @both_modes
 @pytest.mark.anyio
-async def test_exactly_two_tools_with_full_schemas(mode):
+async def test_exactly_the_eight_official_tools_with_full_schemas(mode):
     async with Client(mcp_server.mcp, mode=mode) as client:
         tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-    assert set(tools) == {"search_restaurants", "get_menu"}
-    for name, inputs, outputs in (
-        ("search_restaurants", catalogue.SearchFilters, catalogue.SearchResult),
-        ("get_menu", catalogue.MenuRequest, catalogue.MenuResult),
-    ):
+    expected_tools = {
+        "search_restaurants": (catalogue.SearchFilters, catalogue.SearchResult, True),
+        "get_menu": (catalogue.MenuRequest, catalogue.MenuResult, True),
+        "add_to_cart": (cart.CartChange, cart.CartInfo, False),
+        "view_cart": (mcp_server.NoArguments, cart.CartInfo, True),
+        "preview_order": (cart.OrderRestrictions, orders.OrderPreview, False),
+        "place_order": (orders.PlaceOrderRequest, orders.PlaceOrderResult, False),
+        "track_order": (orders.TrackOrderRequest, orders.OrderInfo, True),
+        "cancel_order": (orders.CancelOrderRequest, orders.OrderInfo, False),
+    }
+    assert set(tools) == set(expected_tools)
+    for name, (inputs, outputs, read_only) in expected_tools.items():
         tool = tools[name]
         expected = inputs.model_json_schema()
         for field in expected["properties"].values():
@@ -102,8 +109,14 @@ async def test_exactly_two_tools_with_full_schemas(mode):
         assert tool.input_schema["additionalProperties"] is False
         assert set(tool.output_schema["properties"]) == set(outputs.model_fields)
         assert all(field["description"] for field in tool.input_schema["properties"].values())
-        assert tool.annotations.read_only_hint is True
+        assert tool.annotations.read_only_hint is read_only
         assert tool.description
+    # Clients should ask their user before these run.
+    for name in ("place_order", "cancel_order"):
+        assert tools[name].annotations.destructive_hint is True
+    # The simple call from the assessment stays possible.
+    assert tools["add_to_cart"].input_schema["required"] == ["dish_id"]
+    assert tools["place_order"].input_schema["required"] == ["confirmation_id"]
     assert tools["get_menu"].input_schema["required"] == ["restaurant_id"]
     assert "required" not in tools["search_restaurants"].input_schema
     limits = tools["search_restaurants"].input_schema["properties"]["limit"]
@@ -155,6 +168,54 @@ async def test_unknown_arguments_are_refused(kitchen, mode, tool, arguments, unk
     assert text.startswith(f"Unknown arguments: {unknown}. The tool did not run. Allowed")
     assert "exclude_allergens" in text and "max_price" in text
     assert not kitchen  # nothing was looked up
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "problem"),
+    [
+        ("add_to_cart", {"dish_id": "D0001", "max_totl": 299}, "Unknown arguments: max_totl."),
+        ("add_to_cart", {"dish_id": "D0001", "price": 1}, "Unknown arguments: price."),
+        ("add_to_cart", {"dish_id": "D0001", "user_id": "x"}, "Unknown arguments: user_id."),
+        ("view_cart", {"user_id": "x"}, "Unknown arguments: user_id."),
+        ("preview_order", {"total": 1}, "Unknown arguments: total."),
+        ("place_order", {"confirmation_id": "x", "confirmed": True}, "Unknown arguments: confir"),
+        ("add_to_cart", {"dish_id": "D0001", "quantity": 0}, "quantity 0 removes dish_id"),
+        ("add_to_cart", {"dish_id": "D0001", "quantity": 51}, "less than or equal to 50"),
+        ("place_order", {}, "Field required"),
+        ("place_order", {"confirmation_id": None}, "valid string"),
+        ("cancel_order", {}, "Field required"),
+    ],
+)
+@pytest.mark.anyio
+async def test_wrong_arguments_never_reach_carts_or_orders(monkeypatch, tool, arguments, problem):
+    def fail():
+        raise AssertionError("the tool ran")
+
+    monkeypatch.setattr(mcp_server, "_current_user", fail)
+    async with Client(mcp_server.mcp) as client:
+        result, text = await call(client, tool, **arguments)
+    assert result.is_error
+    assert problem in text
+
+
+@pytest.mark.anyio
+async def test_a_refusal_has_a_code_and_a_reason(monkeypatch):
+    def refuse(session, user, change):
+        raise cart.CommerceError("restaurant_closed", "Test Kitchen is closed.")
+
+    @contextmanager
+    def transaction():
+        yield type("Session", (), {"get": lambda *_: User()})()
+
+    monkeypatch.setattr(cart, "change_item", refuse)
+    monkeypatch.setattr(mcp_server, "transaction", transaction)
+    monkeypatch.setattr(
+        mcp_server, "get_access_token", lambda: type("Access", (), {"subject": str(uuid.uuid4())})
+    )
+    async with Client(mcp_server.mcp) as client:
+        result, text = await call(client, "add_to_cart", dish_id="D0001")
+    assert result.is_error
+    assert text.endswith("add_to_cart: restaurant_closed: Test Kitchen is closed.")
 
 
 @both_modes
@@ -215,7 +276,16 @@ async def test_arguments_cannot_loosen_the_profile(kitchen):
 @pytest.mark.anyio
 async def test_tools_refuse_to_run_without_an_identity():
     async with Client(mcp_server.mcp) as client:
-        for tool, arguments in (("search_restaurants", {}), ("get_menu", {"restaurant_id": "R1"})):
+        for tool, arguments in (
+            ("search_restaurants", {}),
+            ("get_menu", {"restaurant_id": "R1"}),
+            ("add_to_cart", {"dish_id": "D0001"}),
+            ("view_cart", {}),
+            ("preview_order", {}),
+            ("place_order", {"confirmation_id": "x"}),
+            ("track_order", {}),
+            ("cancel_order", {"order_id": "x"}),
+        ):
             result, text = await call(client, tool, **arguments)
             assert result.is_error
             assert "Connect with a valid access token first." in text

@@ -16,9 +16,9 @@ Under development. The backend currently provides:
 - accounts, user profiles and access tokens, including the evaluation token endpoint
 - restaurant search and menus that respect each user's diet and allergens, with delivery estimates
 - stored carts, checkout with confirmations, orders with a simulated status, and cancellation
-- an MCP server at `/mcp` with the tools `search_restaurants` and `get_menu`, authenticated per user
+- an MCP server at `/mcp` with all eight tools, authenticated per user
 
-Not implemented yet: the other six MCP tools, the Genie agent, the web application and the evaluation of the finished agent.
+Not implemented yet: the Genie agent, the web application and the evaluation of the finished agent.
 
 ## Backend
 
@@ -301,7 +301,20 @@ Profiles have no coordinates, so the street address does not change the estimate
 
 ### MCP server
 
-AI assistants connect to `/mcp` with Streamable HTTP and a personal token in the header `Authorization: Bearer <token>`. The path is exact: `/mcp/` does not exist. Two of the planned eight tools are available, `search_restaurants` and `get_menu`. They take the filters above, run the same code as the REST endpoints and give the same answers.
+AI assistants connect to `/mcp` with Streamable HTTP and a personal token in the header `Authorization: Bearer <token>`. The path is exact: `/mcp/` does not exist. The tools run the same code as the REST endpoints and give the same answers.
+
+| Tool | Input (bold is required) | Changes something |
+| --- | --- | --- |
+| `search_restaurants` | The [filters](#filters) above | |
+| `get_menu` | **`restaurant_id`**, filters | |
+| `add_to_cart` | **`dish_id`**, `quantity`, `mode`, `replace_dish_id`, `start_new_cart`, restrictions, `lift_restrictions` | Yes |
+| `view_cart` | | |
+| `preview_order` | Restrictions | Yes |
+| `place_order` | **`confirmation_id`** | Yes |
+| `track_order` | `order_id`, by default the latest order | |
+| `cancel_order` | **`order_id`** | Yes |
+
+The restrictions are `max_total`, `vegetarian_only`, `jain_only` and `exclude_allergens`. Details are in [docs/API.md](docs/API.md).
 
 To try it, start the application, get a token (see [Try it locally](#try-it-locally)) and add the server to a client that can send a fixed header, such as Cursor:
 
@@ -336,6 +349,8 @@ The tests never use the real database. The application's connection strings are 
 
 One test takes the 40 profiles from `intents.json` and compares search results and menus with a separate calculation from the raw files. It verifies the catalogue and the eligibility rules only. It is not the evaluation of the finished agent, which does not exist yet.
 
+Another test connects the official MCP client, in both protocol versions, and uses all eight tools from the evaluation token to the cancelled order.
+
 ## AI usage log
 
 | Date | Tool | Used for |
@@ -350,3 +365,4 @@ One test takes the 40 profiles from `intents.json` and compares search results a
 | 2026-12-26 | Claude Code (Claude Opus 5.6) | Authenticated MCP server: SDK review, two tools, strict arguments, tests with the official client and documentation. |
 | 2026-12-27 | Claude Code (Claude Opus 5.6) | Carts and guardrails: data model, migration, restrictions per order, REST endpoints, tests and documentation. |
 | 2026-12-27 | Claude Code (Claude Opus 5.6) | Checkout and orders: confirmations, locking, order simulator, cancellation, concurrency tests and documentation. |
+| 2026-12-27 | Claude Code (Claude Opus 5.6) | The six cart and order tools of the MCP server, with end-to-end tests using the official client. |
