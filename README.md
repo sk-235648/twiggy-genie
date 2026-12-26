@@ -18,7 +18,7 @@ Commands are for PowerShell.
 
 ### Prerequisites
 
-- Python 3.11
+- Python 3.12 (uv downloads it if it is missing)
 - [uv](https://docs.astral.sh/uv/)
 
 ### Setup
@@ -27,7 +27,7 @@ From the repository root:
 
 ```powershell
 cd backend
-uv venv --python 3.11
+uv venv --python 3.12
 uv pip install -r requirements.txt
 ```
 
@@ -63,3 +63,4 @@ From `backend/`:
 | --- | --- | --- |
 | 2026-12-23 | Claude Opus 5.5 | Dataset validation script, data instructions and dataset ignore rules (commit `5ad1047`). |
 | 2026-12-24 | Claude Code (Claude Opus 5.6) | FastAPI backend foundation, configuration, health endpoint, tests, ignore rules and this README. |
+| 2026-12-26 | Claude Code (Claude Opus 5.6) | Python 3.12 alignment: version pin, setup instructions, and test runs on Python 3.12. |
