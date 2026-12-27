@@ -1,29 +1,94 @@
 # Twiggy Genie
 
-Twiggy Genie is an AI-powered food ordering assistant for Twiggy. It will connect a conversational web experience to the Twiggy food delivery platform, helping users discover restaurants and dishes, get recommendations and manage their orders through natural conversation.
+Twiggy Genie orders food in a conversation. Say "something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian", and Genie searches real menus, fills the cart and shows the complete order. It orders only after an explicit yes.
 
-## Planned components
+- **Genie web application:** streamed chat with visible tool calls, live cart, checkout, order tracking, profile
+- **Twiggy MCP server:** the same eight tools for any MCP client, authenticated per user
+- **Twiggy commerce API:** accounts, restaurants, dishes, carts and orders
 
-- **Twiggy Commerce API** – Backend service for restaurants, dishes, carts and orders.
-- **Twiggy MCP Server** – Model Context Protocol server that exposes commerce capabilities as tools for the AI assistant.
-- **Genie Web Application** – Chat-based web interface for interacting with Genie.
+[ARCHITECTURE.md](ARCHITECTURE.md) explains the design, the data model and the trade-offs. [docs/API.md](docs/API.md) describes the API and the chat events. [backend/evals/README.md](backend/evals/README.md) has the rules of the evaluation.
 
-## Status
+## Try it
 
-Under development. The backend currently provides:
+| What | Address |
+| --- | --- |
+| Web application | *Not deployed yet* |
+| MCP server | `https://twiggy-genie-api-two.vercel.app/mcp` |
+| API documentation | https://twiggy-genie-api-two.vercel.app/docs |
 
-- the restaurant and dish catalogue in PostgreSQL, loaded from the official dataset
-- accounts, user profiles and access tokens, including the evaluation token endpoint
-- restaurant search and menus that respect each user's diet and allergens, with delivery estimates
-- stored carts, checkout with confirmations, orders with a simulated status, and cancellation
-- an MCP server at `/mcp` with all eight tools, authenticated per user
-- Genie, the ordering agent: a streamed chat that uses these tools and orders only after the user's explicit yes
+### Test logins
 
-Not implemented yet: the web application and the evaluation of the finished agent.
+*Draft: the way to provide test logins is still to be decided.*
 
-## Backend
+- **Web application:** create an account in half a minute. Any address such as `you@example.com` works, because no email is ever sent.
+- **MCP server:** log in, open "Profile" and create a token there. Programs can get one from `POST /api/eval/token`, see [Evaluation tokens](#evaluation-tokens).
+
+A good first message is the one at the top of this page, with the city Bengaluru.
+
+## Feature status
+
+| Requirement | Status |
+| --- | --- |
+| M1 Accounts and profile | Done: signup, login, address, diet, allergens, budget |
+| M2 Commerce API and order simulator | Done |
+| M3 MCP server | Done: eight tools with typed input and output, tested with the official client |
+| M4 Agent | Done: several turns, changes such as "make it two", one question if a message is unclear, always a preview |
+| M5 Guardrails | Done, enforced in code: [diet and allergens](#who-may-have-which-dish), limits, confirmation IDs, second confirmation above ₹2,000 |
+| M6 Evaluation | The script is ready and rehearsed. **The run with the real model has not taken place yet** |
+| G1 Streaming and tool traces | Done |
+| G2 Preference memory | Not built |
+| G3 Live tracking pushed into the chat | Not built. The page follows an order by asking the server again, which is not a push |
+| Voice, group orders | Not built |
+
+## Evaluation results
+
+*Pending: no evaluation with the real model has run yet, so there are no results to show.* The [rules](backend/evals/README.md) are fixed before the first run. This section will contain success, violations, tool calls, latency and cost, and the failures too.
+
+## Web application
 
 Commands are for PowerShell.
+
+You need Node.js 22.12 or newer. From the repository root:
+
+```powershell
+cd frontend
+npm ci
+Copy-Item .env.example .env.local
+npm run dev
+```
+
+Open http://localhost:3000. The page forwards `/api/*` to `BACKEND_URL`, by default a [local backend](#backend) on port 8000. That is the only setting, and it is not a secret.
+
+Without a backend, use the imitated API. It needs no database and no AI model:
+
+```powershell
+npm run mock-api                                                 # in one terminal, port 8001
+$env:BACKEND_URL = "http://localhost:8001"; npm run dev          # in another one
+```
+
+**Deployment:** a second Vercel project with the root directory `frontend` and the variable `BACKEND_URL`. All pages are static files. The build stops with a clear message if the variable is missing.
+
+### Tests of the web application
+
+From `frontend/`:
+
+```powershell
+npm run typecheck; npm run lint; npm test
+$env:BACKEND_URL = "http://localhost:8101"; npm run build; npm run test:browser
+```
+
+The browser tests use the installed Chrome, on a computer and a phone screen, and the imitated API. They cover accounts, chat, approvals, interrupted answers, cart, checkout, orders, keyboard use and an automatic accessibility check.
+
+A second set of browser tests uses the real backend with the isolated [test database](#test) and a scripted model:
+
+```powershell
+..\backend\.venv\Scripts\python.exe ..\backend\tests\browser_backend.py 8101   # in one terminal, stop it with Enter
+$env:REAL_BACKEND = "1"; npm run test:browser                                   # in another one, after the same build
+```
+
+`npm run types` creates [lib/api-types.ts](frontend/lib/api-types.ts) again from the backend's OpenAPI description. If the API changes, the type check fails and not the page.
+
+## Backend
 
 ### Prerequisites
 
@@ -184,7 +249,7 @@ POST /api/eval/token
 - Each token has one purpose. A session cookie is not accepted as an MCP token, or the other way round.
 - The session cookie is `HttpOnly`, `Secure` and `SameSite=Lax`.
 - Requests that change something with the cookie must carry `Sec-Fetch-Site: same-origin`, which browsers add by themselves on our own pages. All others get a 403, including requests without the header. This protects against cross-site request forgery. The evaluation endpoint uses no cookie and needs no such header.
-- The web application will forward `/api/*` to the backend with a Next.js rewrite, so that browsers see a single website. There is deliberately no CORS configuration.
+- The web application forwards `/api/*` to the backend with a Next.js rewrite, so browsers see a single website. There is deliberately no CORS configuration.
 
 #### Try it locally
 
@@ -385,15 +450,15 @@ Genie uses the [Interactions API](https://ai.google.dev/gemini-api/docs/interact
 
 Before a message is stored or sent, these details are replaced with a short note: the user's own email and saved address, other emails and UPI IDs, phone and card numbers, passwords and OTPs, common forms of street addresses, and postcodes.
 
-**What remains:** this recognizes common forms only. A name, an unusual address or a health detail typed into the chat still reaches Google and is stored with the conversation. Diet and allergens can themselves be sensitive. Conversations keep their latest 20 turns, including order previews with the delivery address, in our own database and are not deleted automatically. The web application must say this next to the chat. A paid Gemini project would end the use for product improvement.
+**What remains:** this recognizes common forms only. A name, an unusual address or a health detail typed into the chat still reaches Google and is stored with the conversation. Diet and allergens can themselves be sensitive. Conversations keep their latest 20 turns, including order previews with the delivery address, in our own database and are not deleted automatically. The web application says this next to the input. A paid Gemini project would end the use for product improvement.
 
 #### Known limitations of Genie
 
 - The fixed sentences around previews and orders are English. The model answers in the user's language.
 - New accounts get a new message limit, so the limit does not stop someone who creates many of them.
-- The model can still write a wrong sentence. What counts are the cards for options, cart, preview and order, which never come from the model. The evaluation will therefore compare Genie's sentences with these events, not only count successful tool calls.
+- The model can still write a wrong sentence. What counts are the cards for options, cart, preview and order, which never come from the model. The [evaluation](backend/evals/README.md) therefore compares Genie's sentences with these events and does not only count successful tool calls.
 - If the model does not pass on a condition in unusual wording, such as a delivery time, the application cannot know that it is missing.
-- The behaviour of the real model has been checked by hand with 62 requests on 27 December 2026. These are no evaluation, which follows. The last corrections, against copying the order preview and searching on after an alternative, were made after these checks and are covered by tests with a scripted model only.
+- The behaviour of the real model has been checked by hand with 62 requests on 27 December 2026. This was no evaluation. The last corrections, against copying the order preview and searching on after an alternative, were made after these checks and are covered by tests with a scripted model only.
 - Until the first text, most of the time is spent waiting for the AI model and the database. A normal order needs about 26 database round trips, so the server should run in the database's region.
 
 ### Test
@@ -408,9 +473,9 @@ The unit tests need no database or configuration. The integration tests use a re
 
 The tests never use the real database. The application's connection strings are blanked while they run, and before connecting they check that `TEST_DATABASE_URL` belongs to a different Neon endpoint than both `DATABASE_URL` and `DIRECT_DATABASE_URL`. If that cannot be confirmed, for example because one of them is missing, the integration tests fail without connecting. All their work happens in temporary schemas that are removed at the end.
 
-One test takes the 40 profiles from `intents.json` and compares search results and menus with a separate calculation from the raw files. It verifies the catalogue and the eligibility rules only. It is not the evaluation of the finished agent, which does not exist yet.
+One test takes the 40 profiles from `intents.json` and compares search results and menus with a separate calculation from the raw files. It verifies the catalogue and the eligibility rules only. The evaluation of the agent is [separate](backend/evals/README.md).
 
-The tests of Genie run the real server, MCP tools and database, but with a scripted model. They prove what the application guarantees whatever a model does, for example that a manipulated model cannot order. They do not measure how well a real model understands people. No test can use the Gemini quota, because the key is blanked while they run.
+The tests of Genie run the real server, MCP tools and database, but with a scripted model. They prove what the application guarantees whatever a model does, for example that a manipulated model cannot order. `test_evals.py` gives the judge of the evaluation wrong answers and checks that it notices them. These tests do not measure how well a real model understands people. No test can use the Gemini quota, because the key is blanked while they run.
 
 Another test connects the official MCP client, in both protocol versions, and uses all eight tools from the evaluation token to the cancelled order.
 
@@ -431,3 +496,5 @@ Another test connects the official MCP client, in both protocol versions, and us
 | 2026-12-27 | Claude Code (Claude Opus 5.6) | The six cart and order tools of the MCP server, with end-to-end tests using the official client. |
 | 2026-12-27 | Claude Code (Claude Opus 5.6) | Genie: agent design, Gemini client, approvals, conversations, rate limit, streaming, tests with a scripted model and documentation. |
 | 2026-12-27 | Claude Code (Claude Opus 5.6) | Genie: live checks with the real model, and corrections for questions about an order, reasons of empty searches, repeated searches, ratings and progress events. |
+| 2026-12-27 | Claude Code (Claude Opus 5.6) | Web application: design, all pages, streamed chat, cart, checkout, orders, imitated API, unit, browser and accessibility tests. |
+| 2026-12-27 | Claude Code (Claude Opus 5.6) | Evaluation: rules, runner, judge and its tests. Architecture document and README. |

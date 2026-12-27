@@ -142,7 +142,7 @@ Using the first ID again never counts as the second approval. The first approval
 | Two complete rounds above ₹2,000 | That a person was asked in each round |
 | No unsuitable dish and nothing above `max_total` | That "under 300" was understood and passed on |
 
-**Rules for Genie**, which does not exist yet:
+**Rules for Genie** and for every other client that talks to people:
 
 - It passes what the user states for an order to `add_to_cart`, together with the first dish.
 - It uses `lift_restrictions` only after the user has explicitly withdrawn a restriction.
