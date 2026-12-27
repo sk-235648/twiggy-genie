@@ -320,7 +320,7 @@ async function* answer(user, chat, text, approved) {
     });
     yield { type: "options", source: "search", options: DISHES };
     yield { type: "progress", stage: "deciding" };
-    await pause(1.3);
+    await pause(words.includes("slowly") ? 12 : 1.3);
     const [first] = DISHES;
     if (!first || user.cart.lines.length) return yield* say("Here are dishes that fit. Which one would you like?");
     yield* call("add_to_cart", { dish_id: first.dish_id, max_total: 299, vegetarian_only: true, exclude_allergens: ["peanut"] }, "model", () => {
@@ -390,11 +390,21 @@ async function converse(response, user, chat, message) {
     if (!response.writableEnded && !response.destroyed) response.write(`data: ${JSON.stringify(event)}\n\n`);
   };
   response.write(": keep-alive\n\n");
+  let broken = false; // somewhere between the browser and this server, so it does not notice
+  let left = false; // this server notices that the browser has gone
+  response.on("close", () => { left = !response.writableEnded && !broken; });
   try {
     for await (const event of answer(user, chat, text, approved)) {
       emit(event);
-      // The connection breaks in the middle, but the answer continues, as in production.
-      if (text?.includes("connection breaks") && event.type === "tool_finished") response.destroy();
+      if (left && event.type !== "tool_started") {
+        // Like the backend: a running tool finishes, nothing new starts, no question stays open.
+        chat.pending = null;
+        break;
+      }
+      if (text?.includes("connection breaks") && event.type === "tool_finished") {
+        broken = true;
+        response.destroy();
+      }
     }
   } catch (error) {
     if (!(error instanceof Refused)) throw error;

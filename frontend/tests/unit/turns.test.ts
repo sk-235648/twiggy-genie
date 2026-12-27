@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import type { Cart, ChatEvent, Order, ShownPreview } from "@/lib/api";
-import { append, blocksOf, describes, isNewerCart, isNewerOrder, latest, type Turn } from "@/lib/turns";
+import {
+  append, blocksOf, describes, isCutOff, isNewerCart, isNewerOrder, latest, type Turn,
+} from "@/lib/turns";
 
 const progress: ChatEvent = { type: "progress", stage: "understanding" };
 const text = (delta: string): ChatEvent => ({ type: "text", delta });
@@ -112,5 +114,21 @@ describe("describes", () => {
     expect(describes(preview(), cart({ items: [{ ...item!, unit_price: 280 }] }))).toBe(false);
     expect(describes(preview(), cart({ restrictions: { ...cart().restrictions, max_total: null } }))).toBe(false);
     expect(describes(preview(), cart({ items: [], total: 0 }))).toBe(false);
+  });
+});
+
+describe("an answer that was cut off", () => {
+  const done = { type: "done", turn: 1, metrics: {} } as ChatEvent;
+  const turn = (...events: ChatEvent[]): Turn => ({ turn: 1, text: "hello", events });
+
+  it("is recognized if Genie never said anything", () => {
+    expect(isCutOff(turn(started(1), finished(1), done))).toBe(true);
+    expect(isCutOff(turn(done))).toBe(true);
+  });
+
+  it("is neither a complete answer nor one that is still arriving", () => {
+    expect(isCutOff(turn(started(1), finished(1), text("Here you are."), done))).toBe(false);
+    expect(isCutOff(turn(progress))).toBe(false);
+    expect(isCutOff(turn(started(1)))).toBe(false);
   });
 });

@@ -9,7 +9,7 @@ const account = () => ({
 });
 
 test("the session cookie works and stays out of reach of scripts", async ({ page, context }) => {
-  await page.goto("/");
+  await page.goto("/login");
   const status = (path: string, body?: object) =>
     page.evaluate(async ([path, body]) => {
       const response = await fetch(path, body ? {
@@ -37,7 +37,7 @@ test("the API sees whether a request comes from our own pages", async ({ page, r
 
   // For the browser, 127.0.0.1 is another website, and it marks the request as cross-site.
   const { baseURL } = test.info().project.use;
-  await page.goto(baseURL!.replace("localhost", "127.0.0.1"));
+  await page.goto(`${baseURL!.replace("localhost", "127.0.0.1")}/login`);
   const [answer] = await Promise.all([
     page.waitForResponse((response) => response.url() === `${baseURL}/api/auth/logout`),
     page.evaluate((url) => void fetch(url, { method: "POST", mode: "no-cors" }).catch(() => {}),
@@ -47,7 +47,7 @@ test("the API sees whether a request comes from our own pages", async ({ page, r
 });
 
 test("events arrive one by one and not only at the end", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/login");
   const { type, moments, last } = await page.evaluate(async (body) => {
     const post = (path: string, body?: object) => fetch(`/api${path}`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -68,6 +68,8 @@ test("events arrive one by one and not only at the end", async ({ page }) => {
   expect(type).toContain("text/event-stream");
   expect(last).toContain('"type":"done"');
   expect(moments[0]).toBeLessThan(500);
-  expect(moments.length).toBeGreaterThan(8);
+  // The imitated Genie pauses three times, and each pause has to be noticeable here.
+  const separate = moments.filter((moment, index) => index > 0 && moment - moments[index - 1]! > 100);
+  expect(separate.length).toBeGreaterThanOrEqual(3);
   expect(moments.at(-1)! - moments[0]!).toBeGreaterThan(1000);
 });
