@@ -84,7 +84,8 @@ _DIET = re.compile(
            |make\s+(?:it|this|them|everything|the\s+order))
         \s+(?:(?:a|an|all|both|pure(?:ly)?|strict(?:ly)?|completely)\s+)*
         (?P<diet>veg|veggie|vegetarians?|jain)
-        |(?P<only>veg|vegetarian|jain)\s+only
+        |(?<!non[-\s])(?<!not\s)(?P<before>veg|vegetarian|jain)
+            \s+(?:only|food|meals?|breakfast|lunch|dinner|order)
         |no\s+(?P<none>meat|non[-\s]?veg)
     )\b""",
     re.IGNORECASE | re.VERBOSE,
@@ -94,7 +95,7 @@ _DIET = re.compile(
 def stated_diet(text: str) -> set[str]:
     """Which of vegetarian_only and jain_only the user clearly states for the whole order."""
     return {
-        "jain_only" if (match["diet"] or match["only"] or "").casefold() == "jain"
+        "jain_only" if (match["diet"] or match["before"] or "").casefold() == "jain"
         else "vegetarian_only"
         for match in _DIET.finditer(text)
     }

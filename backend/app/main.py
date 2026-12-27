@@ -12,11 +12,15 @@ from starlette.routing import Route
 
 from app.cart import CommerceError
 from app.config import settings
+from app.conversations import ChatError
 from app.db import DatabaseConfigError, safe_reason
 from app.mcp_server import create_mcp_app
-from app.routes import commerce_router, evaluation_router, web_router
+from app.routes import chat_router, commerce_router, evaluation_router, web_router
 
 logger = logging.getLogger(__name__)
+# Without this, Python drops the one line per chat message with its model requests and times.
+logging.basicConfig()
+logging.getLogger("app").setLevel(logging.INFO)
 
 health_router = APIRouter()
 
@@ -47,6 +51,15 @@ async def refused_by_rules(request: Request, error: CommerceError) -> JSONRespon
     )
 
 
+async def refused_chat(request: Request, error: ChatError) -> JSONResponse:
+    """Say why a chat message was not accepted. Nothing has happened."""
+    body = {"detail": str(error), "code": error.code, "retry_after": error.retry_after}
+    headers = {"Cache-Control": "no-store"}
+    if error.retry_after is not None:
+        headers["Retry-After"] = str(error.retry_after)
+    return JSONResponse(body, status_code=error.status, headers=headers)
+
+
 async def database_failure(request: Request, error: Exception) -> JSONResponse:
     """Database errors can contain hostnames and user data, so neither clients nor logs get them."""
     logger.error("Database failure: %s", safe_reason(error))
@@ -72,11 +85,13 @@ def create_app() -> FastAPI:
     )
     app.add_exception_handler(RequestValidationError, invalid_request)
     app.add_exception_handler(CommerceError, refused_by_rules)
+    app.add_exception_handler(ChatError, refused_chat)
     app.add_exception_handler(SQLAlchemyError, database_failure)
     app.add_exception_handler(DatabaseConfigError, database_failure)
     app.include_router(health_router)
     app.include_router(web_router)
     app.include_router(commerce_router)
+    app.include_router(chat_router)
     app.include_router(evaluation_router)
     # One exact route. Mounting the MCP application at "/" would hide the REST API's own errors.
     app.router.routes.append(Route("/mcp", endpoint=mcp_app))

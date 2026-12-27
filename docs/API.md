@@ -1,6 +1,6 @@
-# Cart and order API
+# Cart, order and chat API
 
-The contract for carts, checkout and orders, for the web application and for MCP clients. Both use the same code in [`app/cart.py`](../backend/app/cart.py) and [`app/orders.py`](../backend/app/orders.py). Exact types are in the running application's `/openapi.json`. Accounts, search and menus are described in the [README](../README.md).
+The contract for carts, checkout, orders and the [chat](#chat), for the web application and for MCP clients. For carts and orders, both use the same code in [`app/cart.py`](../backend/app/cart.py) and [`app/orders.py`](../backend/app/orders.py). Exact types are in the running application's `/openapi.json`. Accounts, search and menus are described in the [README](../README.md).
 
 ## Basics
 
@@ -207,3 +207,86 @@ Programs should use `code`, and people read `detail`. MCP tools return the same 
 | 409 | `cancellation_closed` | Preparation has started |
 
 Errors without a `code` are the same as everywhere: 401 (not logged in), 403 (wrong origin), 422 (invalid input, where `detail` is a list) and 503 (temporarily unavailable).
+
+## Chat
+
+Only for the web application. MCP clients bring their own assistant.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/conversations` | Start a conversation. The cart belongs to the user and stays |
+| `GET /api/conversations/{id}` | History, turn number and the approval that is still valid |
+| `POST /api/conversations/{id}/messages` | Send a message or approve something. Answers with a stream of events |
+
+### Sending
+
+```json
+{"turn": 8, "text": "make it two"}
+{"turn": 8, "approve": "<approval_id>"}
+```
+
+- `turn` is the conversation's `turn` plus one. **Each number is accepted once**, so a double click, a repeated request or an outdated tab does nothing and gets a 409.
+- `text` has 1 to 1,000 characters. Send either `text` or `approve`, never both.
+- Read the answer with `fetch`, because `EventSource` cannot send a POST. Every event is one `data:` line with JSON. Lines that start with `:` only keep the connection open.
+
+### Events
+
+| `type` | Data | Show it as |
+| --- | --- | --- |
+| `text` | `delta` | Genie's answer, piece by piece. Plain text, never HTML |
+| `tool_started` | `id`, `tool`, `arguments`, `by` (`model` or `application`) | Tool trace |
+| `tool_finished` | `id`, `ok`, `summary`, `duration_ms` | Tool trace |
+| `options` | `source`, `options`: numbered dishes with price, spice, allergens, rating and delivery estimate | Food cards. They replace earlier ones |
+| `cart` | `cart`, as in `GET /api/cart` | Cart panel |
+| `approval` | `approval_id`, `action`, `question`, `preview` | A button. `preview` is the complete order, only with `place_order` |
+| `order` | `order`, as in `GET /api/orders/{order_id}` | Order card |
+| `question` | `text`, `choices` | A question with suggested answers |
+| `error` | `code`, `message`, `can_retry`, `retry_after` | Error message |
+| `done` | `turn`, `metrics` | Always last |
+
+All types are in `/openapi.json`. The history contains the same events, with neighbouring `text` events joined, so one set of components can show both.
+
+**Metrics** in `done`: the model, its requests (also failed ones), input, output and thinking tokens, calls per tool, how many of them the model proposed, and the time to the first text, for the model, for the tools and in total.
+
+### Approvals
+
+Four actions need the user's yes: placing an order, cancelling one, giving up a filled cart and loosening a limit. Genie stores the exact call, shows an `approval` event and runs the call only after a clear yes. The AI model takes no part in this.
+
+- **A button belongs to one question.** Send its `approval_id` unchanged. If the question is no longer the current one, the answer is a 409 `approval_outdated`, and nothing happens. This also holds across tabs, conversations and reloads.
+- **After a reload, compare each `approval` event with `approval_id` of the conversation.** Only an equal one is still valid. Show the others without a button.
+- **Enable the button after `done`,** because an approval counts only once the answer is saved.
+- **Typed answers work too.** "Yes", "yes please" or "place my order" approve. Every other message drops the question: "no", "yes, but make it two" and also "how long will it take?". An "ok" alone shows the question again.
+- **Above ₹2,000** the first yes orders nothing and leads to a second `approval` with `preview.step` 2. The second yes must come in another message.
+- The confirmation ID never reaches the browser.
+
+### Errors before the stream
+
+These are normal JSON answers. Nothing has happened, and the message was not counted.
+
+| Status | `code` | Meaning |
+| --- | --- | --- |
+| 401, 403, 422 | | Not logged in, not from our own pages, or invalid |
+| 404 | `conversation_not_found` | Unknown, or another user's |
+| 409 | `turn_conflict` | Wrong turn, or a message is still being answered. Load the conversation again |
+| 409 | `approval_outdated` | The button belongs to an older question |
+| 429 | `rate_limited` | Too many messages. `retry_after` and the `Retry-After` header give the seconds |
+| 503 | `chat_unavailable` | No API key is configured. Approvals still work |
+
+### Errors in the stream
+
+| `code` | Meaning |
+| --- | --- |
+| `busy` | The model's limit per minute is reached. `retry_after` gives the seconds |
+| `quota_exhausted` | The daily quota is used up |
+| `model_unavailable`, `refused` | The model does not answer, or not to this message |
+| `too_long` | The message needed too many steps or too much time |
+| `outcome_unknown` | A change got no answer. Genie has looked up what happened and says so. It never repeats the change |
+| `service_unavailable` | The tools or the database do not answer |
+
+Offer to send the message again only if `can_retry` is true. It is false if something was already changed, because "add one more" would then add two.
+
+### Interrupted answers
+
+- **If the browser disconnects or the user presses stop** (abort the `fetch`), nothing new starts. A tool call that is already running finishes, and its result is saved.
+- **If the stream ends without `done`,** load the conversation until `busy` is false. Do not send the message again without looking.
+- If the server crashes, the conversation accepts messages again after 90 seconds.

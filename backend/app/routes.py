@@ -1,16 +1,19 @@
-"""REST endpoints for accounts, profiles, evaluation tokens, the catalogue, carts and orders."""
+"""REST endpoints: accounts, profiles, evaluation tokens, catalogue, carts, orders and chats."""
 
 import uuid
+from collections.abc import AsyncIterable
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.security import APIKeyCookie
+from fastapi.sse import EventSourceResponse
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import auth, cart, catalogue, orders
+from app import auth, cart, catalogue, conversations, gemini, orders
 from app.db import transaction
+from app.genie import Turn
 from app.models import User
 from app.profiles import (
     EvaluationRequest,
@@ -49,6 +52,9 @@ commerce_router = APIRouter(
     prefix="/api",
     dependencies=[Depends(no_store), Depends(same_origin_only)],
     responses={code: {"model": cart.CommerceProblem} for code in (404, 409)},
+)
+chat_router = APIRouter(
+    prefix="/api/conversations", dependencies=[Depends(no_store), Depends(same_origin_only)]
 )
 evaluation_router = APIRouter(prefix="/api", dependencies=[Depends(no_store)])
 
@@ -238,6 +244,65 @@ def cancel_order(order_id: orders.OrderId, token: SessionToken) -> orders.OrderI
     """Cancel an order before its preparation starts. Repeating this changes nothing."""
     with transaction() as session:
         return orders.cancel(session, _signed_in_user(session, token), order_id)
+
+
+@chat_router.post("", status_code=201)
+def start_conversation(token: SessionToken) -> conversations.ConversationInfo:
+    """Start a new chat with Genie. The cart belongs to the user, so it stays as it is."""
+    with transaction() as session:
+        return conversations.create(session, _signed_in_user(session, token))
+
+
+@chat_router.get("/{conversation_id}", responses={404: {"model": conversations.ChatProblem}})
+def read_conversation(
+    conversation_id: uuid.UUID, token: SessionToken
+) -> conversations.ConversationInfo:
+    """Return the history, and which approval button still works."""
+    with transaction() as session:
+        return conversations.read(session, _signed_in_user(session, token), conversation_id)
+
+
+def _accept_message(
+    conversation_id: uuid.UUID,
+    body: conversations.ChatMessage,
+    request: Request,
+    token: SessionToken,
+) -> Turn:
+    """Runs before the stream starts, so a refused message gets a normal error response."""
+    if body.approve is None and not gemini.is_configured():
+        raise conversations.ChatError(
+            503, "chat_unavailable", "Genie is not available. The cart and checkout still work."
+        )
+    with transaction() as session:
+        user = _signed_in_user(session, token)
+        started = conversations.start(session, user, conversation_id, body)
+    return Turn(request.app, user, started)
+
+
+@chat_router.post(
+    "/{conversation_id}/messages",
+    response_class=EventSourceResponse,
+    # Refused messages are JSON. With "model", they would be described as event streams.
+    responses={
+        code: {
+            "description": "The message was not accepted. Nothing has happened.",
+            "content": {
+                "application/json": {"schema": {"$ref": "#/components/schemas/ChatProblem"}}
+            },
+        }
+        for code in (404, 409, 429, 503)
+    },
+)
+async def send_message(
+    turn: Annotated[Turn, Depends(_accept_message)],
+) -> AsyncIterable[conversations.Event]:
+    """Answer a message, or carry out the approved action, as a stream of events.
+
+    Every event has a type. The last one is always "done". If it is missing, the connection
+    broke: read the conversation again, and do not send the same message again.
+    """
+    async for event in turn.stream():
+        yield event
 
 
 @evaluation_router.post("/eval/token")

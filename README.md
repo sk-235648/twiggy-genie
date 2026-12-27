@@ -17,8 +17,9 @@ Under development. The backend currently provides:
 - restaurant search and menus that respect each user's diet and allergens, with delivery estimates
 - stored carts, checkout with confirmations, orders with a simulated status, and cancellation
 - an MCP server at `/mcp` with all eight tools, authenticated per user
+- Genie, the ordering agent: a streamed chat that uses these tools and orders only after the user's explicit yes
 
-Not implemented yet: the Genie agent, the web application and the evaluation of the finished agent.
+Not implemented yet: the web application and the evaluation of the finished agent.
 
 ## Backend
 
@@ -39,7 +40,7 @@ uv venv --python 3.12
 uv pip install -r requirements.txt
 ```
 
-The application starts and the tests pass without any configuration. To change settings or use the database, copy the example file and edit it:
+The application starts and the tests pass without any configuration. To change settings, use the database or chat with Genie, copy the example file and edit it:
 
 ```powershell
 Copy-Item .env.example .env
@@ -335,6 +336,61 @@ To try it, start the application, get a token (see [Try it locally](#try-it-loca
 - **`MCP_PUBLIC_HOST` must be the public hostname** once the application is deployed. Requests for any other host are refused with a 421.
 - **There is no OAuth login.** Tokens are created with `POST /api/auth/mcp-token` or `POST /api/eval/token` and pasted into the client. Clients that only support OAuth cannot connect. A token gives access to everything its user can do here, until it expires or is replaced. The server advertises no authorization metadata.
 
+### Genie
+
+Genie finds food, fills the cart and orders in a conversation. [docs/API.md](docs/API.md#chat) describes the endpoints and events for the web application.
+
+**The model proposes, the user approves, the code decides.**
+
+```
+Browser ── message ──> /api/conversations ──> Turn (app/genie.py) <──> Gemini: text and proposed calls
+   ^                                             |  checks every call, runs approved ones itself
+   └────────────── events (SSE) ─────────────────┴── official MCP client ──> /mcp in the same process
+```
+
+- **Same tools as everyone else.** Genie calls the MCP server with the official client, only without leaving the process. Its credential is a random token that exists only in memory and only while one message is answered. The user's personal MCP token is not affected.
+- **The model never gets `place_order`.** After an explicit yes to exactly the shown preview, the application calls it. The same applies to cancelling, giving up a filled cart and loosening a limit. Whether a message is a yes is decided by a short list of allowed words, not by the model.
+- **Every approval button belongs to one stored question** and works once. See [Approvals](docs/API.md#approvals).
+- **Conditions are remembered by code.** The application itself recognizes clear statements such as "under 300" and "I'm vegetarian", and keeps the allergens that the model has once used in a search. It adds all of them to every later cart change, even if the model forgets them. In unusual wording, a condition still depends on the model. The profile always applies.
+- **Only real dishes.** The model can add only dishes that a tool has returned in this conversation or that the user has named by ID.
+- **A change without an answer is never repeated.** Genie reads the cart or the latest order and says what it found.
+- **No transaction is open while the model works.** Conversations are stored in PostgreSQL, and any server instance can answer the next message.
+
+#### Models and quota
+
+Genie uses the [Interactions API](https://ai.google.dev/gemini-api/docs/interactions) of Google's `google-genai` SDK on the free tier. Create a key in [Google AI Studio](https://aistudio.google.com/), in a project without billing, and save it as `GEMINI_API_KEY` in `backend/.env`. It is read only by the server. Without a key, everything except the chat works.
+
+| Variable | Default |
+| --- | --- |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` |
+| `GEMINI_BACKUP_MODEL` | `gemini-3.1-flash-lite` |
+| `CHAT_MESSAGES_PER_MINUTE`, `CHAT_MESSAGES_PER_DAY` | 8 and 60 per user |
+
+- The free quota of 15 requests per minute and 500 per day (as shown in AI Studio on 27 December 2026) is shared by all visitors. A typical order needs two requests, and approvals need none.
+- After a temporary failure, the first model gets a second try and the backup model one. Waiting times that Google sends are respected, up to ten seconds. Each request is counted in the metrics.
+- The limit per user is counted in PostgreSQL, so it holds across all server instances. Approvals do not count, so a preview can always be ordered.
+
+#### Privacy
+
+**On the free tier, Google may use the content of requests to improve its products, and people may read it.** So Genie sends as little as possible:
+
+| Sent to Gemini | Never sent |
+| --- | --- |
+| The message and the latest six turns as text | Email, password, saved address |
+| City, diet, allergens and usual budget | Tokens, keys and confirmation IDs |
+| Cart, offered dishes, order ID and status | Restaurant descriptions |
+
+Before a message is stored or sent, these details are replaced with a short note: the user's own email and saved address, other emails and UPI IDs, phone and card numbers, passwords and OTPs, common forms of street addresses, and postcodes.
+
+**What remains:** this recognizes common forms only. A name, an unusual address or a health detail typed into the chat still reaches Google and is stored with the conversation. Diet and allergens can themselves be sensitive. Conversations keep their latest 20 turns, including order previews with the delivery address, in our own database and are not deleted automatically. The web application must say this next to the chat. A paid Gemini project would end the use for product improvement.
+
+#### Known limitations of Genie
+
+- The fixed sentences around previews and orders are English. The model answers in the user's language.
+- New accounts get a new message limit, so the limit does not stop someone who creates many of them.
+- The model can still write a wrong sentence. What counts are the cards for options, cart, preview and order, which never come from the model. The evaluation will therefore compare Genie's sentences with these events, not only count successful tool calls.
+- The behaviour of the real model has been checked with ten requests so far. The evaluation follows.
+
 ### Test
 
 From `backend/`:
@@ -348,6 +404,8 @@ The unit tests need no database or configuration. The integration tests use a re
 The tests never use the real database. The application's connection strings are blanked while they run, and before connecting they check that `TEST_DATABASE_URL` belongs to a different Neon endpoint than both `DATABASE_URL` and `DIRECT_DATABASE_URL`. If that cannot be confirmed, for example because one of them is missing, the integration tests fail without connecting. All their work happens in temporary schemas that are removed at the end.
 
 One test takes the 40 profiles from `intents.json` and compares search results and menus with a separate calculation from the raw files. It verifies the catalogue and the eligibility rules only. It is not the evaluation of the finished agent, which does not exist yet.
+
+The tests of Genie run the real server, MCP tools and database, but with a scripted model. They prove what the application guarantees whatever a model does, for example that a manipulated model cannot order. They do not measure how well a real model understands people. No test can use the Gemini quota, because the key is blanked while they run.
 
 Another test connects the official MCP client, in both protocol versions, and uses all eight tools from the evaluation token to the cancelled order.
 
@@ -366,3 +424,4 @@ Another test connects the official MCP client, in both protocol versions, and us
 | 2026-12-27 | Claude Code (Claude Opus 5.6) | Carts and guardrails: data model, migration, restrictions per order, REST endpoints, tests and documentation. |
 | 2026-12-27 | Claude Code (Claude Opus 5.6) | Checkout and orders: confirmations, locking, order simulator, cancellation, concurrency tests and documentation. |
 | 2026-12-27 | Claude Code (Claude Opus 5.6) | The six cart and order tools of the MCP server, with end-to-end tests using the official client. |
+| 2026-12-27 | Claude Code (Claude Opus 5.6) | Genie: agent design, Gemini client, approvals, conversations, rate limit, streaming, tests with a scripted model and documentation. |
