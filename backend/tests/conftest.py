@@ -13,8 +13,11 @@ real_settings = config.settings
 
 # The application gets no connection strings in tests. An empty variable takes priority
 # over backend/.env. This must happen before app.db is imported, here or in a test.
-# Without a public host, /mcp accepts localhost.
-for name in ("DATABASE_URL", "DIRECT_DATABASE_URL", "TEST_DATABASE_URL", "MCP_PUBLIC_HOST"):
+# Without a public host, /mcp accepts localhost. Without a key, no test can use up Gemini's quota.
+for name in (
+    "DATABASE_URL", "DIRECT_DATABASE_URL", "TEST_DATABASE_URL", "MCP_PUBLIC_HOST",
+    "GEMINI_API_KEY",
+):
     os.environ[name] = ""
 config.settings = config.Settings()
 

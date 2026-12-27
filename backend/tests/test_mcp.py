@@ -342,6 +342,26 @@ def test_only_a_valid_bearer_token_opens_mcp(server, accept_token):
     assert accept_token and all("worker" in name for name in accept_token)
 
 
+@pytest.mark.anyio
+async def test_an_internal_token_identifies_one_user_and_then_ends(monkeypatch):
+    asked = []
+    verifier = mcp_server.UserTokenVerifier()
+    monkeypatch.setattr(verifier, "_find_user_id", asked.append)  # the database knows nobody
+    first, second = uuid.uuid4(), uuid.uuid4()
+
+    with mcp_server.internal_access(first, 60) as one, mcp_server.internal_access(second, 60) as two:
+        assert (await verifier.verify_token(one)).subject == str(first)
+        assert (await verifier.verify_token(two)).subject == str(second)
+        assert asked == []
+        with mcp_server.internal_access(first, 0) as outdated:
+            assert await verifier.verify_token(outdated) is None
+    with pytest.raises(ValueError), mcp_server.internal_access(first, 60) as failed:
+        raise ValueError
+    for ended in (one, two, failed):
+        assert await verifier.verify_token(ended) is None
+    assert mcp_server._internal_tokens == {}
+
+
 def test_mcp_is_one_exact_path_and_rest_errors_stay_the_same(server):
     for path in (
         "/mcp/", "/mcp/mcp", "/api/mcp", "/MCP",

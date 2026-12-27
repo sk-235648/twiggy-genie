@@ -6,6 +6,8 @@ app/cart.py and app/orders.py.
 
 import inspect
 import logging
+import secrets
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -42,6 +44,27 @@ logger = logging.getLogger(__name__)
 
 # Who is calling
 
+# Tokens for Genie, which uses the tools through this server like every other client. They
+# exist only in this process and only while one chat message is answered, so there is
+# nothing to clean up, and the user's personal MCP token is not affected.
+_internal_tokens: dict[str, tuple[uuid.UUID, float]] = {}
+
+
+@contextmanager
+def internal_access(user_id: uuid.UUID, seconds: float) -> Iterator[str]:
+    """Yield a token that identifies this user until the block ends, or for the given time."""
+    token = secrets.token_urlsafe(32)
+    _internal_tokens[token] = (user_id, time.monotonic() + seconds)
+    try:
+        yield token
+    finally:
+        del _internal_tokens[token]
+
+
+def _internal_user_id(token: str) -> uuid.UUID | None:
+    user_id, expires_at = _internal_tokens.get(token, (None, 0))
+    return user_id if time.monotonic() < expires_at else None
+
 
 class UserTokenVerifier(TokenVerifier):
     """Accepts the personal MCP tokens in the database. The SDK asks it on every request."""
@@ -49,7 +72,9 @@ class UserTokenVerifier(TokenVerifier):
     async def verify_token(self, token: str) -> AccessToken | None:
         # The database driver blocks, so it runs in a worker thread.
         try:
-            user_id = await anyio.to_thread.run_sync(self._find_user_id, token)
+            user_id = _internal_user_id(token) or await anyio.to_thread.run_sync(
+                self._find_user_id, token
+            )
         except (SQLAlchemyError, DatabaseConfigError) as error:
             logger.error("Database failure: %s", safe_reason(error))
             # Not None: that would tell the client that its token is wrong.

@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import datetime
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 
 from sqlalchemy import (
     ARRAY,
@@ -17,6 +17,7 @@ from sqlalchemy import (
     Text,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -245,3 +246,42 @@ class OrderItem(Base):
     name: Mapped[str] = mapped_column(Text)
     unit_price: Mapped[int]  # whole rupees
     quantity: Mapped[int] = mapped_column(SmallInteger)
+
+
+class Conversation(Base):
+    """A chat with Genie. Carts and orders are never stored here, only what was shown."""
+
+    __tablename__ = "conversations"
+    __table_args__ = (CheckConstraint("turn >= 0", name="turn"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    # The number of accepted messages. The next message must name the next number.
+    turn: Mapped[int]
+    # Set while a message is being answered. It ends by itself if the server crashes.
+    busy_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Both have their types in app/conversations.py.
+    messages: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    state: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class ChatUsage(Base):
+    """How many chat messages a user sent in the current minute and day, for the rate limit."""
+
+    __tablename__ = "chat_usage"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    minute: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    minute_count: Mapped[int]
+    day: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    day_count: Mapped[int]

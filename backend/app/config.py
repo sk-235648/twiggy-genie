@@ -24,5 +24,14 @@ class Settings(BaseSettings):
     direct_database_url: SecretStr = SecretStr("")  # direct, for migrations only
     test_database_url: SecretStr = SecretStr("")  # a separate Neon branch, for tests only
 
+    # Gemini, for the chat only. Without a key the chat is unavailable, and the rest still works.
+    gemini_api_key: SecretStr = SecretStr("")
+    gemini_model: str = "gemini-3.5-flash-lite"
+    # Gets one try when the primary model fails. Empty means none. It may share the same quota.
+    gemini_backup_model: str = "gemini-3.1-flash-lite"
+    # Per user, because all users share Gemini's free quota. Approvals do not count.
+    chat_messages_per_minute: int = 8
+    chat_messages_per_day: int = 60
+
 
 settings = Settings()
