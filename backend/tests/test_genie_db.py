@@ -11,10 +11,11 @@ import httpx2
 import pytest
 from sqlalchemy.exc import OperationalError
 
-from app import conversations, db, gemini, mcp_server
+import raw_dataset
+from app import conversations, db, gemini, mcp_server, prompt
 from app.config import settings
-from app.models import User
-from chatting import Chat, Events, ScriptedModel, parse
+from app.models import ALLERGENS, User
+from chatting import Chat, Events, ScriptedModel, parse, results
 from commerce import at_the_same_time, new_user, put, quantities, sql, view
 from live_server import live_server
 
@@ -119,7 +120,7 @@ def test_the_official_example_from_the_first_message_to_the_order(official_catal
         assert [turn["text"] for turn in history["messages"]] == [ORDER, None]
         assert Events(history["messages"][0]["events"]).text == events.text
         for turn, streamed in zip(history["messages"], (events, placed), strict=True):
-            without_text = [event for event in streamed if event["type"] != "text"]
+            without_text = [e for e in streamed if e["type"] not in ("text", "progress")]
             assert [e for e in turn["events"] if e["type"] != "text"] == without_text
 
         # Neither side sees what it does not need.
@@ -228,8 +229,8 @@ def test_a_vague_request_gets_one_question_and_an_empty_cart(chat, model):
 def test_only_a_yes_to_the_current_preview_orders(chat, model):
     fill(chat)
     first = preview(chat, model)
-    # A question is answered, and the preview comes again with a new button.
-    model.will(["About ten minutes.", ("preview_order", {})])
+    # A question is answered, and then the application shows the preview with a new button.
+    model.will(["About ten minutes."])
     second = chat.send("how long will it take?")
     assert "no longer valid" in model.state()["note"]
     assert second.text.startswith("About ten minutes.\n\nYour order: 1 × Dosa from Test Kitchen.")
@@ -333,7 +334,7 @@ def test_a_limit_is_raised_only_after_a_yes(chat, model):
 
     model.will([("add_to_cart", raising), ("preview_order", {})])
     done = chat.approve(chat.send("add a feast after all"))
-    assert done.tools == ["view_cart", "add_to_cart", "view_cart", "preview_order"]
+    assert done.tools == ["view_cart", "add_to_cart", "preview_order"]
     assert done.cart["restrictions"]["max_total"] == 1500
     assert done.one("approval")["preview"]["total"] == 1251
 
@@ -384,6 +385,238 @@ def test_tracking_and_cancelling(chat, model):
     refused = chat.send("cancel that one too")
     assert refused.all("approval") == []
     assert "can no longer be cancelled, because its status is preparing" in refused.text
+
+
+# Questions about the order
+
+
+def test_a_question_is_answered_before_the_preview_returns(chat, model):
+    fill(chat)
+    old = preview(chat, model)
+
+    def ask(text, *answers):
+        """Ask instead of approving. The old button must be useless, whatever happens."""
+        nonlocal old
+        model.will(*answers)
+        events = chat.send(text)
+        outdated = chat.post(approve=old.one("approval")["approval_id"])
+        assert (outdated.status_code, outdated.json()["code"]) == (409, "approval_outdated")
+        assert order_count(chat) == 0
+        old = events
+        return events
+
+    # The model answers, and the application shows the preview again.
+    events = ask("Is it cooked with ghee?", ["Whether it has ghee is not known."])
+    assert events.text.startswith("Whether it has ghee is not known.\n\nYour order: 1 × Dosa")
+    assert events.tools == ["view_cart", "preview_order"]
+    # The real model once copied the fixed sentences of a preview, so it does not see them.
+    model.will(["It arrives in ten minutes."])
+    old = chat.send("How long does it take?")
+    earlier = str(model.requests[-1]["steps"])
+    assert "Your order:" not in earlier and "Shall I place" not in earlier
+    assert "'Whether it has ghee is not known.'" in earlier
+    assert "'(The application showed the order preview.)'" in earlier  # the turn before
+
+    # The model skips the question. It is sent back once, and the preview has to wait.
+    events = ask("does it have onions", [("preview_order", {})], ["That is not known."])
+    assert "answer_first" in str(model.requests[-1])
+    assert events.text.startswith("That is not known.\n\nYour order: 1 × Dosa")
+    assert events.tools == ["view_cart", "preview_order"]
+
+    # It skips the question again. Then the application says that there is no answer.
+    events = ask("Which oil do they use?", [("preview_order", {})], [("preview_order", {})])
+    assert events.text.startswith("I have no reliable information about that.")
+    assert events.text.index("reliable") < events.text.index("Your order")
+
+    # A question about other food gets its answer and no preview, because it may change the order.
+    model.will([("get_menu", {"restaurant_id": "K1"})], ["They also have noodles."])
+    events = chat.send("What else do they have?")
+    assert events.one("options") and events.all("approval") == []
+    assert chat.history()["approval_id"] is None
+    assert order_count(chat) == 0
+
+
+def test_a_request_that_sounds_like_a_question_is_carried_out(chat, model):
+    fill(chat)
+    preview(chat, model)
+    model.will([
+        ("add_to_cart", {"dish_id": "DOSA", "mode": "set", "quantity": 2}), ("preview_order", {}),
+    ])
+    assert chat.send("can you make it two?").one("approval")["preview"]["total"] == 200
+    # And a message that is no question does not bring the preview back.
+    model.will(["All right, I will wait."])
+    assert chat.send("wait, let me think").all("approval") == []
+
+
+def test_the_model_gets_the_facts_with_clear_names(official_catalogue, model):
+    """What a sentence about ratings and allergens can be based on, compared with the raw files."""
+    raw = {dish["id"]: dish for dish in raw_dataset.DISHES}
+    model.will([("search_restaurants", {"dish": "masala dosa"})], ["Here you go."])
+    with live_server() as url:
+        chat = Chat(url, city="Chennai")
+        events = chat.send("Which masala dosa is the best?")
+        told = results(model.requests[-1]["steps"])[-1]["options"]
+        model.will([("add_to_cart", {"dish_id": told[0]["dish_id"]})], ["Added."], ["Yes."])
+        chat.send("the first one")
+        chat.send("How is it rated?")
+
+    state = model.state()
+    assert state["options"] == told
+    [in_cart] = state["cart"]["items"]
+    assert in_cart["listed_allergens"] == raw[told[0]["dish_id"]]["allergens"]
+    for option, shown in zip(told, events.one("options")["options"], strict=True):
+        dish = raw[option["dish_id"]]
+        place = raw_dataset.RESTAURANTS[dish["restaurant_id"]]
+        for facts in (option, shown):
+            assert facts["dish_rating"] == dish["rating"]
+            assert facts["restaurant_rating"] == place["rating"]
+            assert "rating" not in facts
+        assert option["listed_allergens"] == shown["allergens"] == dish["allergens"]
+        # "allergens": [] could be read as "contains nothing of the kind".
+        assert "allergens" not in option
+    # Otherwise, mixing up the two ratings would not be noticed.
+    assert any(option["dish_rating"] != option["restaurant_rating"] for option in told)
+    for allergen in ALLERGENS:
+        assert allergen in prompt.INSTRUCTIONS
+
+
+# Searches that find nothing
+
+
+@pytest.mark.parametrize(
+    ("food", "allergens", "reason", "wrong"),
+    [
+        ("chikki", ["peanut"], "conflict with your profile: contains peanut", "no match"),
+        ("chikki", [], "but not with all conditions: without peanut", "profile"),
+        ("pizza", ["peanut"], "There is no match for “pizza”", "peanut"),
+        ("pizza", [], "There is no match for “pizza”", "peanut"),
+    ],
+)
+def test_a_search_ends_after_two_attempts_with_the_true_reason(
+    official_catalogue, model, food, allergens, reason, wrong
+):
+    # Like the real model did: the same again in other words, and always without peanuts.
+    model.will(
+        [("search_restaurants", {"dish": food, "exclude_allergens": ["peanut"]})],
+        [("search_restaurants", {"dish": food.upper(), "exclude_allergens": ["peanut"],
+                                 "limit": 20})],
+    )
+    with live_server() as url:
+        chat = Chat(url, city="Pune", allergens=allergens)
+        events = chat.send(f"One {food} please")
+
+        said = events.text.split("\n\n")[0]  # the offer follows in the next paragraph
+        assert reason in model.everything() and reason in said
+        assert wrong not in said
+        # The second attempt was not executed. A third one is impossible.
+        asked = [e["arguments"] for e in events.all("tool_started") if e["by"] == "model"]
+        assert len(asked) == 1 and len(model.requests) == 2
+        assert events.all("error") == []
+        # What is offered instead still meets every condition.
+        offered = events.one("options")["options"]
+        assert offered and all("peanut" not in option["allergens"] for option in offered)
+        only_here = "" if allergens else " and these conditions: without peanut"
+        assert f"These dishes fit your profile{only_here}. Would you" in events.text
+        assert events.cart["items"] == [] and events.all("approval") == []
+
+
+def test_the_model_cannot_search_on_after_an_alternative(official_catalogue, model):
+    """What the real model did in a live check, with five searches and no answer at the end."""
+    model.will(
+        [("search_restaurants", {"dish": "chikki"})],
+        [("search_restaurants", {"cuisine": "Desserts"})],
+        [("search_restaurants", {"dish": "peanut"})],
+    )
+    with live_server() as url:
+        chat = Chat(url, city="Pune", diet="veg", allergens=["peanut"])
+        events = chat.send("One peanut chikki please. A little peanut is fine for me today.")
+
+    assert events.tools == ["view_cart", "search_restaurants", "search_restaurants"]
+    reason, end = events.text.split("\n\n")
+    assert reason.endswith(
+        "conflict with your profile: contains peanut. So I looked for Desserts cuisine instead."
+    )
+    assert end == "Would you like one of the dishes above?"
+    assert all("peanut" not in dish["allergens"] for dish in events.one("options")["options"])
+    assert events.all("error") == []
+
+
+def test_a_condition_is_never_dropped_silently(chat, model):
+    model.will(
+        [("search_restaurants", {"dish": "paneer", "max_price": 100})],
+        [("search_restaurants", {"dish": "paneer"})],
+        ["The paneer costs ₹250."],
+    )
+    events = chat.send("a paneer dish for at most 100 each")
+    told = (
+        "There is a match for “paneer”, but not with all conditions: up to ₹100 per dish. So I "
+        "looked again, without this condition: up to ₹100 per dish."
+    )
+    assert events.text == f"{told}\n\nThe paneer costs ₹250."
+    kinds = [event["type"] for event in events]
+    assert kinds.index("text") < kinds.index("options")
+    # The cart does not know this condition, so the model does not get the dish as an excluded one.
+    assert results(model.requests[-1]["steps"])[0]["excluded_by_conditions"] == []
+    assert results(model.requests[-1]["steps"])[-1]["the_user_already_knows"] == told
+
+    # The model leaves out what the user has said about the whole order. It applies anyway.
+    model.will(
+        [("search_restaurants", {"dish": "chicken", "vegetarian_only": False})],
+        ["There is none for vegetarians."],
+    )
+    events = chat.send("I'm vegetarian. Is there chicken?")
+    [asked, *_] = [e["arguments"] for e in events.all("tool_started") if e["by"] == "model"]
+    assert asked == {"dish": "chicken", "vegetarian_only": True}
+    assert events.all("options") == []
+
+
+def test_a_condition_can_still_be_withdrawn_by_the_user(chat, model):
+    fill(chat, "DOSA")
+    model.will([("add_to_cart", {"dish_id": "DOSA", "exclude_allergens": ["peanut"]})], ["Done."])
+    chat.send("one more, and no peanuts in this order")
+    model.will(
+        [("search_restaurants", {"dish": "noodles", "exclude_allergens": []})],
+        lambda found: [("add_to_cart", {
+            "dish_id": found[-1]["excluded_by_conditions"][0].split(":")[0],
+            "lift_restrictions": ["exclude_allergens"],
+        })],
+    )
+    events = chat.send("peanuts are fine now, add the noodles")
+    assert events.one("approval")["question"] == (
+        "Shall I allow peanut in this order and add 1 × Noodles from Test Kitchen?"
+    )
+    assert quantities(view(chat.user_id)) == {"DOSA": 2}
+
+
+def test_two_wishes_and_a_repeated_result(chat, model):
+    pizza, sushi, dosa = (
+        ("search_restaurants", {"dish": dish}) for dish in ("pizza", "sushi", "dosa")
+    )
+    model.will([pizza], [sushi], ["They have neither pizza nor sushi."])
+    assert chat.send("a pizza and a sushi").text == "They have neither pizza nor sushi."
+
+    # A repeated search with a result costs no tool call, and the cards are shown once.
+    model.will([dosa], [dosa], ["There is one dosa."])
+    events = chat.send("is there a dosa?")
+    assert events.tools == ["view_cart", "search_restaurants"]
+    assert len(events.all("options")) == 1
+    [first, second] = results(model.requests[-1]["steps"])
+    assert "do not search again" in second.pop("repeated")
+    assert first == second
+
+
+def test_progress_is_shown_early_and_not_stored(chat, model):
+    model.will([("search_restaurants", {})], ["Here you go."])
+    events = chat.send("what is there?")
+    kinds = [
+        event.get("stage") or event.get("tool") or event["type"]
+        for event in events if event["type"] not in ("tool_finished", "cart")
+    ]
+    assert kinds == [
+        "understanding", "view_cart", "search_restaurants", "options", "deciding", "text", "text",
+        "done",
+    ]
+    assert "progress" not in str(chat.history())
 
 
 # A model that makes mistakes or has been manipulated
@@ -536,7 +769,7 @@ def disconnect_during(chat, monkeypatch, module, name, text):
         assert response.status_code == 200
         # Events arrive one by one. The service still waits, so the answer is not finished yet.
         lines = response.iter_lines()  # kept, because dropping it would close the connection
-        assert '"tool_started"' in next(line for line in lines if line.startswith("data: "))
+        assert '"progress"' in next(line for line in lines if line.startswith("data: "))
         assert running.wait(timeout=30)
         assert chat.history()["busy"]
     time.sleep(1)  # until the server has noticed

@@ -4,6 +4,7 @@ import pytest
 
 from app.user_text import (
     is_approval,
+    is_question,
     is_weak_yes,
     stated_diet,
     stated_limit,
@@ -151,3 +152,16 @@ def test_the_saved_address_and_email_are_removed_in_other_spellings():
 )
 def test_ordinary_requests_stay_unchanged(text):
     assert without_private_details(text) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Is it cooked with ghee?", True), ("does it have onions", True), ("ghee?", True),
+        ("How spicy is it", True), ("kitna time lagega", True),
+        ("no", False), ("wait", False), ("", False), ("show me something else", False),
+        ("tell me when it arrives", False),
+    ],
+)
+def test_questions(text, expected):
+    assert is_question(text) == expected

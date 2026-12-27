@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, Field, StringConstraints, TypeAdapter, model_validator
-from sqlalchemy import case, func, select, update
+from sqlalchemy import DateTime, case, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -66,6 +66,15 @@ class TextEvent(BaseModel):
     delta: str
 
 
+class ProgressEvent(BaseModel):
+    """What Genie does while there is nothing else to show. It is not part of the history."""
+
+    type: Literal["progress"] = "progress"
+    stage: Literal["understanding", "deciding"] = Field(
+        description="understanding: the AI model reads the message. deciding: it reads results."
+    )
+
+
 class ToolStartedEvent(BaseModel):
     type: Literal["tool_started"] = "tool_started"
     id: int = Field(description="Number of the call within this turn.")
@@ -95,7 +104,7 @@ class Option(BaseModel):
     jain_friendly: bool
     spice_level: int
     allergens: list[Allergen]
-    rating: float = Field(description="Of the dish.")
+    dish_rating: float
     restaurant_rating: float
     eta_minutes: int | None
 
@@ -186,8 +195,8 @@ class DoneEvent(BaseModel):
 
 
 Event = Annotated[
-    TextEvent | ToolStartedEvent | ToolFinishedEvent | OptionsEvent | CartEvent | ApprovalEvent
-    | OrderEvent | QuestionEvent | ErrorEvent | DoneEvent,
+    TextEvent | ProgressEvent | ToolStartedEvent | ToolFinishedEvent | OptionsEvent | CartEvent
+    | ApprovalEvent | OrderEvent | QuestionEvent | ErrorEvent | DoneEvent,
     Field(discriminator="type"),
 ]
 
@@ -338,7 +347,8 @@ def start(
         _count_message(session, user)
 
     row.turn = message.turn
-    row.busy_until = session.scalar(select(func.clock_timestamp())) + BUSY_FOR
+    # The database adds this up itself. Asking it for the time first takes two more round trips.
+    row.busy_until = func.clock_timestamp(type_=DateTime(timezone=True)) + BUSY_FOR
     row.state = state.model_dump(mode="json")
     text = message.text
     return Started(

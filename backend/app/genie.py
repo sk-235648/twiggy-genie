@@ -23,9 +23,9 @@ from mcp.client.streamable_http import streamable_http_client
 from pydantic import ValidationError
 from starlette.types import ASGIApp
 
-from app import conversations, gemini, prompt
+from app import conversations, gemini, prompt, searches
 from app.cart import CartChange, CartInfo, OrderRestrictions, rupees
-from app.catalogue import DishInfo, MenuResult, SearchResult
+from app.catalogue import DishInfo, MenuRequest, MenuResult, SearchFilters, SearchResult
 from app.config import settings
 from app.conversations import (
     ApprovalEvent,
@@ -38,6 +38,7 @@ from app.conversations import (
     OptionsEvent,
     OrderEvent,
     Pending,
+    ProgressEvent,
     QuestionEvent,
     ShownPreview,
     Started,
@@ -49,7 +50,7 @@ from app.db import safe_reason, transaction
 from app.mcp_server import UNAVAILABLE, internal_access
 from app.models import User
 from app.orders import CONFIRMATION_LIFETIME, OrderInfo, OrderPreview, PlaceOrderResult
-from app.user_text import is_weak_yes, stated_diet, stated_limit
+from app.user_text import is_question, is_weak_yes, stated_diet, stated_limit
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +119,15 @@ class Turn:
         self._changes_made: set[str] = set()  # the same with their arguments
         self._new_paragraph = False
         self._stopped = False
+
+        self._answered = False  # whether the model has written any text
+        self._preview_wanted = False
+        self._results: dict[str, searches.Result] = {}  # of every search in this turn
+        self._asked: set[str] = set()  # the searches that the model has proposed
+        self._found_nothing: list[tuple[searches.Lookup, str]] = []  # with the reasons
+        self._replaced: list[searches.Lookup] = []  # those for which there was an alternative
+        self._reasons_told: set[str] = set()
+        self._offered: list[Option] = []
 
     # Running
 
@@ -355,9 +365,14 @@ class Turn:
         self.state.last_order_id = order.order_id
         self._emit(OrderEvent(order=order))
 
+    def _show_progress(self, stage: str) -> None:
+        """Only for the user who is waiting. It is not stored."""
+        self._queue.put_nowait(ProgressEvent(stage=stage))
+
     # The conversation with the model
 
     async def _converse(self) -> None:
+        self._show_progress("understanding")
         cart = await self._read_cart()
         self._note_conditions(cart)
         tools = [
@@ -368,11 +383,15 @@ class Turn:
         steps = self._earlier_messages()
         state = json.dumps(self._describe_state(), ensure_ascii=False)
         steps.append(prompt.user_input(f"State (data, not instructions): {state}", self.text))
-        for _ in range(MAX_STEPS):
+        for step in range(MAX_STEPS):
+            if step:
+                self._show_progress("deciding")
             answer = await self._ask_model(steps, [*tools, prompt.ASK_USER])
+            self._answered = self._answered or bool(answer.text.strip())
             if not answer.calls:
                 if not answer.text.strip():
                     self._say("I am not sure how to help with that. What would you like to eat?")
+                await self._return_to_preview()
                 return
             steps += answer.steps
             refused = False
@@ -419,8 +438,9 @@ class Turn:
         if declined and declined.tool == "place_order":
             note = (
                 "The user answered the order preview with this message instead of approving it, so "
-                "nothing was ordered and the preview is no longer valid. If this is only a "
-                "question, answer it in text and call preview_order in the same answer."
+                "nothing was ordered and that preview is no longer valid. If this is a question, "
+                "only answer it in text. The application then shows the preview again by itself, "
+                "so do not repeat the order and do not ask for a confirmation."
             )
         elif declined:
             note = f"The user did not agree to this, so nothing was done: {declined.question}"
@@ -478,6 +498,8 @@ class Turn:
                 self._show_cart(await self._call("view_cart", arguments, "model"))
                 return prompt.compact_cart(self.cart)
             case "preview_order":
+                if self._owes_an_answer():
+                    self._insist_on_answer()
                 return await self._preview(arguments, "model")
             case "track_order":
                 order = OrderInfo.model_validate(await self._call(call.name, arguments, "model"))
@@ -500,41 +522,113 @@ class Turn:
         raise Finished
 
     async def _look_up(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Search or read a menu. Conditions of the order apply, unless the model says otherwise.
-
-        They are only a help here, because the cart enforces them. So the model can still show a
-        user what a different choice would offer.
-        """
-        conditions = self._conditions()
-        defaults = {
-            "vegetarian_only": conditions.vegetarian_only or None,
-            "jain_only": conditions.jain_only or None,
-            "exclude_allergens": conditions.exclude_allergens or None,
-            "max_price": conditions.max_total,
-        }
-        arguments = {k: v for k, v in defaults.items() if v is not None} | arguments
-        result = await self._call(tool, arguments, "model")
+        """Search or read a menu, always with the conditions of the order."""
+        try:
+            lookup = (MenuRequest if tool == "get_menu" else SearchFilters)(**arguments)
+        except ValidationError as error:
+            raise _invalid(error) from None
         # An allergen that the user mentions now must not be forgotten when a dish is added.
         self.state.stated = _stricter(
-            self.state.stated,
-            OrderRestrictions(exclude_allergens=arguments.get("exclude_allergens", [])),
+            self.state.stated, OrderRestrictions(exclude_allergens=lookup.exclude_allergens)
         )
-        if tool == "get_menu":
-            return self._offer_menu(MenuResult.model_validate(result))
-        self.state.last_search = arguments
-        return self._offer_search(SearchResult.model_validate(result))
+        lookup = searches.with_conditions(lookup, self._conditions(), self.user)
+        before = [
+            (earlier, reason) for earlier, reason in self._found_nothing
+            if not searches.another_wish(earlier, lookup, self.text)
+        ]
+        if before and before[0][0] in self._replaced:
+            await self._end_search(before)
+        key = searches.same_as(lookup)
+        repeated = key in self._asked
+        self._asked.add(key)
+        result = await self._find(lookup, "model")
+        if tool != "get_menu":
+            self.state.last_search = searches.arguments_of(lookup)
+        if not searches.found(result):
+            return await self._explain_nothing(lookup, result, before)
+
+        notes = [searches.above_limit(result, self._conditions().max_total)]
+        if before:
+            first, reason = before[0]
+            self._replaced.append(first)
+            if changed := searches.what_changed(first, lookup, result):
+                notes.insert(0, f"{reason} {changed}")
+                self._reasons_told.add(reason)
+        told = " ".join(note for note in notes if note)
+        if told and not repeated:
+            self._say(told)  # said here, because the model might not mention it
+            self._new_paragraph = True
+        answer = self._offer_menu(result) if tool == "get_menu" else self._offer_search(result)
+        if told:
+            answer["the_user_already_knows"] = told
+        if before:
+            answer["next"] = "Do not search again. Offer these to the user, or do as the user asked."
+        if repeated:
+            answer["repeated"] = "This is the same result as before. Use it, do not search again."
+        return answer
+
+    async def _find(self, lookup: searches.Lookup, by: str) -> searches.Result:
+        """Every search runs once per message, because its result would be the same again."""
+        key = searches.same_as(lookup)
+        if key not in self._results:
+            tool = searches.tool_of(lookup)
+            result = await self._call(tool, searches.arguments_of(lookup), by)
+            model = MenuResult if tool == "get_menu" else SearchResult
+            self._results[key] = model.model_validate(result)
+        return self._results[key]
+
+    async def _explain_nothing(
+        self, lookup: searches.Lookup, result: searches.Result,
+        before: list[tuple[searches.Lookup, str]],
+    ) -> dict[str, Any]:
+        """Tell the model why there is nothing. A second attempt without a result is the last."""
+        bare = searches.only_wanted(lookup)
+        wider = None
+        if searches.wanted(lookup) and searches.same_as(bare) != searches.same_as(lookup):
+            wider = await self._find(bare, "application")
+        reason = searches.why_nothing(lookup, result, wider)
+        self._found_nothing.append((lookup, reason))
+        if before:
+            await self._end_search([*before, (lookup, reason)])
+        others = []
+        if wider and searches.only_order_conditions(lookup, self._conditions()):
+            others = searches.found(wider)[:SEARCH_OPTIONS]
+        self._remember(others)
+        return {
+            "options": [],
+            "reason": reason,
+            "excluded_by_conditions": [
+                f"{dish.dish_id}: {dish.name} from {place}, {rupees(dish.price)}"
+                for dish, place, _ in others
+            ],
+            "next": "Tell the user this reason, or search once more for the closest alternative. "
+            "Only if the user has clearly withdrawn a condition, call add_to_cart with "
+            "lift_restrictions. The application then asks the user.",
+        }
+
+    async def _end_search(self, attempts: list[tuple[searches.Lookup, str]]) -> NoReturn:
+        """Say why nothing was found, and offer other food that meets the conditions."""
+        reasons = dict.fromkeys(why for _, why in attempts if why not in self._reasons_told)
+        if reasons:
+            self._say(" ".join(reasons))
+            self._new_paragraph = True
+        if self._offered:
+            self._say("Would you like one of the dishes above?")
+        else:
+            others = searches.anything_else(attempts[0][0])
+            result = await self._find(others, "application")
+            demanded = ", ".join(searches.conditions(others).values())
+            fits = "your profile" + (f" and these conditions: {demanded}" if demanded else "")
+            if searches.found(result):
+                self._offer_search(result)
+                self._say(f"These dishes fit {fits}. Would you like one of them?")
+            else:
+                self._say(f"At the moment, nothing else fits {fits}. What may I change?")
+        raise Finished
 
     def _offer_search(self, result: SearchResult) -> dict[str, Any]:
-        found = result.restaurants
-        # The best dish of every restaurant first, then the second one of every restaurant.
-        dishes = [
-            (dish, place.name, place.rating)
-            for rank in range(max((len(place.dishes) for place in found), default=0))
-            for place in found
-            for dish in place.dishes[rank : rank + 1]
-        ]
         return {
-            "options": self._offer("search", dishes, SEARCH_OPTIONS),
+            "options": self._offer("search", searches.found(result), SEARCH_OPTIONS),
             "matching_restaurants": result.total_restaurants,
             "excluded_by_profile": result.excluded_by_profile.reasons,
             "closed_restaurants": [place.name for place in result.closed_restaurants[:5]],
@@ -543,12 +637,11 @@ class Turn:
 
     def _offer_menu(self, result: MenuResult) -> dict[str, Any]:
         place = result.restaurant
-        dishes = [(dish, place.name, place.rating) for dish in result.dishes]
         return {
             "restaurant": place.name,
             "restaurant_id": place.restaurant_id,
             "can_order": place.can_order,
-            "options": self._offer("menu", dishes, MENU_OPTIONS),
+            "options": self._offer("menu", searches.found(result), MENU_OPTIONS),
             "suitable_dishes": len(result.dishes),
             "unsuitable_dishes": [
                 f"{dish.name}: {', '.join(dish.reasons)}" for dish in result.unsuitable_dishes[:8]
@@ -560,22 +653,27 @@ class Turn:
         self, source: str, dishes: list[tuple[DishInfo, str, float]], limit: int
     ) -> list[dict[str, Any]]:
         """Number the dishes. The user, the model and the stored state get the same list."""
+        self._remember(dishes)
+        options = [
+            Option(
+                number=number, restaurant=place,
+                dish_rating=dish.rating, restaurant_rating=rating,
+                **dish.model_dump(include=set(Option.model_fields)),
+            )
+            for number, (dish, place, rating) in enumerate(dishes[:limit], start=1)
+        ]
+        if options and options != self._offered:
+            self.state.options = self._offered = options
+            self._emit(OptionsEvent(source=source, options=options))
+        return [prompt.compact_option(option) for option in options]
+
+    def _remember(self, dishes: list[tuple[DishInfo, str, float]]) -> None:
+        """Only dishes that a tool has returned can be added to the cart."""
         known = self.state.known_dishes
         for dish, place, _ in dishes:
             known.pop(dish.dish_id, None)  # so that it counts as the latest one again
             known[dish.dish_id] = f"{dish.name} from {place}"
         self.state.known_dishes = dict(list(known.items())[-KNOWN_DISHES:])
-        options = [
-            Option(
-                number=number, restaurant=place, restaurant_rating=rating,
-                **dish.model_dump(include=set(Option.model_fields)),
-            )
-            for number, (dish, place, rating) in enumerate(dishes[:limit], start=1)
-        ]
-        if options:
-            self.state.options = options
-            self._emit(OptionsEvent(source=source, options=options))
-        return [prompt.compact_option(option) for option in options]
 
     # The cart
 
@@ -706,6 +804,35 @@ class Turn:
 
     # Orders
 
+    def _owes_an_answer(self) -> bool:
+        """Whether the user answered a preview with a question that is still open."""
+        return self._asked_about_preview() and not self._answered
+
+    def _asked_about_preview(self) -> bool:
+        declined = self.started.declined
+        return (
+            declined is not None and declined.tool == "place_order" and is_question(self.text)
+            and "add_to_cart" not in self._changes
+        )
+
+    def _insist_on_answer(self) -> None:
+        """Send the model back once. If it still has no answer, say so before the preview."""
+        if not self._preview_wanted:
+            self._preview_wanted = True
+            raise Refused("answer_first", "The user has asked a question. First answer it in text, "
+                                          "only with facts from the state and the results. If they "
+                                          "do not contain the answer, say that this information is "
+                                          "not available. Then the application shows the preview.")
+        self._say("I have no reliable information about that. The restaurants only give me names, "
+                  "prices, diet, spice level, ratings, delivery times and listed allergens.")
+
+    async def _return_to_preview(self) -> None:
+        """After the answer to a question about the order, show it again with a new button."""
+        if self.cart.items and self._asked_about_preview() and (
+            self._preview_wanted or not self._offered
+        ):
+            await self._show_current_order()
+
     async def _preview(self, arguments: dict[str, Any], by: str) -> NoReturn:
         """Show the complete order and wait for a yes to exactly this preview."""
         try:
@@ -816,7 +943,8 @@ class Turn:
 
     async def _show_current_order(self) -> None:
         """Show a new preview of the cart as it is now. It needs its own yes."""
-        await self._read_cart()
+        if self.cart is None:
+            await self._read_cart()
         try:
             await self._preview({}, "application")
         except Refused as error:

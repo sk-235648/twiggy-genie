@@ -37,6 +37,16 @@ def is_weak_yes(text: str) -> bool:
     return "?" not in text and set(words) <= _FILLER and not _WEAK.isdisjoint(words)
 
 
+_ASKING = {"what", "which", "who", "where", "when", "why", "how", "is", "are", "was", "does", "do",
+           "did", "has", "have", "can", "could", "will", "would", "should", "kya", "kitna", "kitne",
+           "kitni", "kab", "kaise"}
+
+
+def is_question(text: str) -> bool:
+    """Whether the user asks something, so that an answer has to come before anything else."""
+    return "?" in text or not _ASKING.isdisjoint(_words(text)[:1])
+
+
 def _words(text: str) -> list[str]:
     return re.findall(r"[^\W_]+(?:['’][^\W_]+)*", text.casefold())
 

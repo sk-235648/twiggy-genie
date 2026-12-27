@@ -3,6 +3,7 @@
 import uuid
 
 import pytest
+from sqlalchemy import event
 
 from app import conversations, db
 from app.config import settings
@@ -76,6 +77,30 @@ def test_each_turn_is_accepted_once_and_in_order(user):
     assert say(user, chat, 1, "hello").code == "turn_conflict"
     assert say(user, chat, 3, "hello").code == "turn_conflict"
     assert say(user, chat, 2, "and now?").messages == info.messages
+
+
+def test_accepting_a_message_takes_few_round_trips(kitchens, user):
+    """Each one costs time before the user sees anything, in particular if the database is far."""
+    chat = run(create, user).id
+    statements = []
+
+    def count(connection, cursor, statement, *_):
+        statements.append(statement.split()[0])
+
+    with db.transaction() as session:
+        person = session.get_one(User, user)
+        event.listen(kitchens, "before_cursor_execute", count)
+        try:
+            start(session, person, chat, ChatMessage(turn=1, text="hello"))
+            session.flush()
+        finally:
+            event.remove(kitchens, "before_cursor_execute", count)
+
+    assert statements == ["SELECT", "INSERT", "UPDATE"]
+    [(seconds,)] = sql(
+        "SELECT extract(epoch FROM busy_until - now()) FROM conversations WHERE id = :id", id=chat
+    )
+    assert 60 < seconds <= conversations.BUSY_FOR.total_seconds()
 
 
 def test_only_one_of_several_simultaneous_messages_is_accepted(kitchens, user):

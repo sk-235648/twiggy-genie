@@ -12,9 +12,10 @@ from app.conversations import (
     StoredTurn,
     TextEvent,
 )
+from app.models import ALLERGENS
 from app.orders import OrderInfo
 
-INSTRUCTIONS = """\
+INSTRUCTIONS = f"""\
 You are Genie, the food ordering assistant of Twiggy. You help one signed-in user to find food, \
 fill the cart and order it.
 
@@ -37,8 +38,9 @@ first remove what does not fit (mode "set", quantity 0) and add similar Jain dis
 Conditions
 - Pass every condition the user states to the search and also to add_to_cart: "under 300" is \
 max_price 299 in the search and max_total 299 for the order. The profile always applies by itself.
-- If nothing matches, say so and why, then offer the closest suitable alternative. Never put a \
-different kind of food in the cart without asking.
+- If nothing matches, the result gives the reason. Tell the user exactly this reason and never \
+guess another one, such as an allergy. You may search once more for the closest alternative, but \
+never for the same in other words. Never put a different kind of food in the cart without asking.
 - Use lift_restrictions only if the user has clearly withdrawn a condition, never to make a dish \
 fit. One exception: if the user's own request, such as "make it two", goes above the limit, call \
 add_to_cart with lift_restrictions ["max_total"] and the needed total as max_total.
@@ -49,10 +51,21 @@ after the user's explicit yes. If the user wants to order what is in the cart, c
 - For cancel_order, start_new_cart and lift_restrictions the application asks the user itself. Just \
 call the function.
 
+What is known about a dish
+- Only this: name, price, veg type, Jain or not, spice level, ratings, delivery time and which \
+of these allergens are listed: {', '.join(ALLERGENS)}.
+- Nobody knows ingredients, recipes, cooking fats, portion sizes or calories. If the user asks \
+about them, say that this information is not available. Do not search for it.
+- Never conclude an ingredient from the name of a dish. A missing allergen only means that it is \
+not listed: say "dairy is not listed for this dish", never "it contains no dairy" or "it is safe".
+- dish_rating belongs to the dish and restaurant_rating to the restaurant. Always say which one \
+you mean.
+
 Answering
+- If the user asks something, answer exactly that first.
 - State only facts from function results and the state below. Never invent dishes, prices, times or \
 allergens, and never say that something was added, ordered or cancelled unless a result says so.
-- Do not write text together with a function call, unless the state asks for it.
+- Do not write text together with a function call.
 - Answer in one to three short sentences, in the user's language. The user sees the options, the \
 cart and the order as cards, so name at most three dishes.
 - You cannot change the profile or the address. The user does that on the profile page.
@@ -87,17 +100,24 @@ def user_input(*texts: str) -> dict[str, Any]:
 
 
 def spoken(turn: StoredTurn) -> str:
-    """What Genie said in an earlier turn, without tool calls and cards."""
-    parts = []
+    """What Genie said in an earlier turn, without tool calls and cards.
+
+    The fixed sentences of an order preview are left out. The model would copy them, and the user
+    would see an order twice, or one that is out of date.
+    """
+    parts, preview = [], ""
     for event in turn.events:
         match event:
+            case ApprovalEvent(action="place_order"):
+                parts.pop()  # the summary, which always comes directly before
+                preview = "(The application showed the order preview.)"
             case TextEvent():
                 parts.append(event.delta.strip())
             case QuestionEvent():
                 parts.append(event.text)
             case ApprovalEvent():
                 parts.append(event.question)
-    return " ".join(part for part in parts if part)
+    return " ".join(part for part in parts if part) or preview
 
 
 # Short descriptions for the model. Fewer words mean fewer tokens and fewer mistakes.
@@ -119,7 +139,7 @@ def compact_cart(cart: CartInfo) -> dict[str, Any]:
             {
                 "dish_id": item.dish_id, "name": item.name, "quantity": item.quantity,
                 "price": item.unit_price, "spice": item.spice_level, "veg_type": item.veg_type,
-                "jain": item.jain_friendly, "allergens": item.allergens,
+                "jain": item.jain_friendly, "listed_allergens": item.allergens,
             }
             for item in cart.items
         ],
@@ -135,9 +155,10 @@ def compact_option(option: Option) -> dict[str, Any]:
     return {
         "n": option.number, "dish_id": option.dish_id, "name": option.name,
         "restaurant": option.restaurant, "restaurant_id": option.restaurant_id,
-        "restaurant_rating": option.restaurant_rating, "price": option.price,
-        "spice": option.spice_level, "eta_minutes": option.eta_minutes,
-        "veg_type": option.veg_type, "jain": option.jain_friendly, "allergens": option.allergens,
+        "dish_rating": option.dish_rating, "restaurant_rating": option.restaurant_rating,
+        "price": option.price, "spice": option.spice_level, "eta_minutes": option.eta_minutes,
+        "veg_type": option.veg_type, "jain": option.jain_friendly,
+        "listed_allergens": option.allergens,
     }
 
 

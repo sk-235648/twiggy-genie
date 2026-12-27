@@ -233,10 +233,11 @@ Only for the web application. MCP clients bring their own assistant.
 
 | `type` | Data | Show it as |
 | --- | --- | --- |
+| `progress` | `stage`: `understanding` (the AI model reads the message) or `deciding` (it reads results) | "Genie is thinking" until the next event. Not in the history |
 | `text` | `delta` | Genie's answer, piece by piece. Plain text, never HTML |
 | `tool_started` | `id`, `tool`, `arguments`, `by` (`model` or `application`) | Tool trace |
 | `tool_finished` | `id`, `ok`, `summary`, `duration_ms` | Tool trace |
-| `options` | `source`, `options`: numbered dishes with price, spice, allergens, rating and delivery estimate | Food cards. They replace earlier ones |
+| `options` | `source`, `options`: numbered dishes with price, spice, allergens, `dish_rating`, `restaurant_rating` and delivery estimate | Food cards. They replace earlier ones |
 | `cart` | `cart`, as in `GET /api/cart` | Cart panel |
 | `approval` | `approval_id`, `action`, `question`, `preview` | A button. `preview` is the complete order, only with `place_order` |
 | `order` | `order`, as in `GET /api/orders/{order_id}` | Order card |
@@ -244,7 +245,9 @@ Only for the web application. MCP clients bring their own assistant.
 | `error` | `code`, `message`, `can_retry`, `retry_after` | Error message |
 | `done` | `turn`, `metrics` | Always last |
 
-All types are in `/openapi.json`. The history contains the same events, with neighbouring `text` events joined, so one set of components can show both.
+All types are in `/openapi.json`. The history contains the same events except `progress`, with neighbouring `text` events joined, so one set of components can show both.
+
+**The first event comes as soon as the message is accepted,** before the AI model or a tool has answered. An empty `allergens` list means that none of the seven known allergens is listed. Do not show it as "free of allergens".
 
 **Metrics** in `done`: the model, its requests (also failed ones), input, output and thinking tokens, calls per tool, how many of them the model proposed, and the time to the first text, for the model, for the tools and in total.
 
@@ -256,6 +259,7 @@ Four actions need the user's yes: placing an order, cancelling one, giving up a 
 - **After a reload, compare each `approval` event with `approval_id` of the conversation.** Only an equal one is still valid. Show the others without a button.
 - **Enable the button after `done`,** because an approval counts only once the answer is saved.
 - **Typed answers work too.** "Yes", "yes please" or "place my order" approve. Every other message drops the question: "no", "yes, but make it two" and also "how long will it take?". An "ok" alone shows the question again.
+- **After a question about the order,** Genie answers it first and then shows the preview again with a new `approval_id`.
 - **Above ₹2,000** the first yes orders nothing and leads to a second `approval` with `preview.step` 2. The second yes must come in another message.
 - The confirmation ID never reaches the browser.
 

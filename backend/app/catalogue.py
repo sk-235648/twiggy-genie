@@ -53,14 +53,14 @@ WITHOUT_DESCRIPTION = defer(Restaurant.description, raiseload=True)
 DISHES_PER_RESTAURANT = 3
 
 
-def _words(text: str) -> set[str]:
+def words(text: str) -> set[str]:
     """Return the words in a text. "Momos" and "momo" count as the same word."""
     return {word.removesuffix("s") for word in re.findall(r"[^\W_]+", text.casefold())}
 
 
 def _has_words(text: str) -> str:
     # Without this, a filter such as "?" would match everything.
-    if not _words(text):
+    if not words(text):
         raise ValueError("must contain a letter or a digit")
     return text
 
@@ -313,7 +313,7 @@ def _matches(
     """Whether this one dish meets every requested condition."""
     diet = requested_diet(filters.vegetarian_only, filters.jain_only)
     return (
-        (filters.dish is None or _words(filters.dish) <= _words(f"{dish.name} {restaurant.cuisine}"))
+        (filters.dish is None or words(filters.dish) <= words(f"{dish.name} {restaurant.cuisine}"))
         and (filters.max_price is None or dish.price <= filters.max_price)
         and (filters.min_spice is None or dish.spice_level >= filters.min_spice)
         and (filters.max_spice is None or dish.spice_level <= filters.max_spice)
@@ -418,7 +418,7 @@ def search(session: Session, user: User, filters: SearchFilters) -> SearchResult
     conflicting: list[UnsuitableDish] = []
     for restaurant, all_dishes in menus.items():
         if (
-            (filters.restaurant and not _words(filters.restaurant) <= _words(restaurant.name))
+            (filters.restaurant and not words(filters.restaurant) <= words(restaurant.name))
             or (filters.cuisine and restaurant.cuisine != filters.cuisine)
             or (filters.min_rating is not None and restaurant.rating < filters.min_rating)
         ):

@@ -352,6 +352,9 @@ Browser ── message ──> /api/conversations ──> Turn (app/genie.py) <�
 - **The model never gets `place_order`.** After an explicit yes to exactly the shown preview, the application calls it. The same applies to cancelling, giving up a filled cart and loosening a limit. Whether a message is a yes is decided by a short list of allowed words, not by the model.
 - **Every approval button belongs to one stored question** and works once. See [Approvals](docs/API.md#approvals).
 - **Conditions are remembered by code.** The application itself recognizes clear statements such as "under 300" and "I'm vegetarian", and keeps the allergens that the model has once used in a search. It adds all of them to every later cart change, even if the model forgets them. In unusual wording, a condition still depends on the model. The profile always applies.
+- **Reasons come from data.** If a search finds nothing, code works out why from the structured results: no such dish, only closed restaurants, a condition of this order, or the profile. An allergy is named only if a matching dish exists and contains the allergen. A condition is never dropped silently: if a later search leaves one out, the application says so.
+- **Searches end.** The same search runs only once per message, also with its words in another order. After two attempts for the same wish, the application explains the reason and offers food that meets the conditions.
+- **Questions are answered before the order preview returns,** and the preview needs a new yes. The catalogue has no ingredients, recipes or portion sizes, so Genie has to say that this is unknown. "Not listed" is all it may say about an allergen without an entry.
 - **Only real dishes.** The model can add only dishes that a tool has returned in this conversation or that the user has named by ID.
 - **A change without an answer is never repeated.** Genie reads the cart or the latest order and says what it found.
 - **No transaction is open while the model works.** Conversations are stored in PostgreSQL, and any server instance can answer the next message.
@@ -366,7 +369,7 @@ Genie uses the [Interactions API](https://ai.google.dev/gemini-api/docs/interact
 | `GEMINI_BACKUP_MODEL` | `gemini-3.1-flash-lite` |
 | `CHAT_MESSAGES_PER_MINUTE`, `CHAT_MESSAGES_PER_DAY` | 8 and 60 per user |
 
-- The free quota of 15 requests per minute and 500 per day (as shown in AI Studio on 27 December 2026) is shared by all visitors. A typical order needs two requests, and approvals need none.
+- The free quota of 15 requests per minute and 500 per day (as shown in AI Studio on 27 December 2026) is shared by all visitors. A typical order needs two requests, and approvals need none. A search without a result normally ends after two or three.
 - After a temporary failure, the first model gets a second try and the backup model one. Waiting times that Google sends are respected, up to ten seconds. Each request is counted in the metrics.
 - The limit per user is counted in PostgreSQL, so it holds across all server instances. Approvals do not count, so a preview can always be ordered.
 
@@ -389,7 +392,9 @@ Before a message is stored or sent, these details are replaced with a short note
 - The fixed sentences around previews and orders are English. The model answers in the user's language.
 - New accounts get a new message limit, so the limit does not stop someone who creates many of them.
 - The model can still write a wrong sentence. What counts are the cards for options, cart, preview and order, which never come from the model. The evaluation will therefore compare Genie's sentences with these events, not only count successful tool calls.
-- The behaviour of the real model has been checked with ten requests so far. The evaluation follows.
+- If the model does not pass on a condition in unusual wording, such as a delivery time, the application cannot know that it is missing.
+- The behaviour of the real model has been checked by hand with 62 requests on 27 December 2026. These are no evaluation, which follows. The last corrections, against copying the order preview and searching on after an alternative, were made after these checks and are covered by tests with a scripted model only.
+- Until the first text, most of the time is spent waiting for the AI model and the database. A normal order needs about 26 database round trips, so the server should run in the database's region.
 
 ### Test
 
@@ -425,3 +430,4 @@ Another test connects the official MCP client, in both protocol versions, and us
 | 2026-12-27 | Claude Code (Claude Opus 5.6) | Checkout and orders: confirmations, locking, order simulator, cancellation, concurrency tests and documentation. |
 | 2026-12-27 | Claude Code (Claude Opus 5.6) | The six cart and order tools of the MCP server, with end-to-end tests using the official client. |
 | 2026-12-27 | Claude Code (Claude Opus 5.6) | Genie: agent design, Gemini client, approvals, conversations, rate limit, streaming, tests with a scripted model and documentation. |
+| 2026-12-27 | Claude Code (Claude Opus 5.6) | Genie: live checks with the real model, and corrections for questions about an order, reasons of empty searches, repeated searches, ratings and progress events. |
