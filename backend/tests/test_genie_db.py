@@ -4,6 +4,7 @@ Only the AI model is scripted. So these tests prove what the application guarant
 model does. They say nothing about how well a real model understands people.
 """
 
+import json
 import threading
 import time
 
@@ -478,6 +479,27 @@ def test_the_model_gets_the_facts_with_clear_names(official_catalogue, model):
     assert any(option["dish_rating"] != option["restaurant_rating"] for option in told)
     for allergen in ALLERGENS:
         assert allergen in prompt.INSTRUCTIONS
+
+
+def test_only_the_cards_number_the_dishes(chat, model):
+    """The model skips the first card and counts from 1. The user then says "number 1"."""
+    def own_numbers(found):
+        rest = found[-1]["options"][1:3]
+        return ["Two ideas:\n" + "\n".join(
+            f"{number}. {option['name']} from {option['restaurant']}"
+            for number, option in enumerate(rest, start=1)
+        )]
+
+    model.will([("search_restaurants", {})], own_numbers, ["Which one?"])
+    events = chat.send("What do you have?")
+    cards = events.one("options")["options"]
+    shown = "Two ideas:\n" + "\n".join(
+        f"{card['number']}. {card['name']} from {card['restaurant']}" for card in cards[1:3]
+    )
+    assert events.text == shown
+    assert [card["number"] for card in cards[1:3]] == [2, 3]
+    chat.send("Hm")
+    assert json.dumps(shown, ensure_ascii=False)[1:-1] in model.everything()  # it reads the same
 
 
 # Searches that find nothing

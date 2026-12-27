@@ -48,6 +48,7 @@ from app.conversations import (
 )
 from app.db import safe_reason, transaction
 from app.mcp_server import UNAVAILABLE, internal_access
+from app.model_text import ModelText
 from app.models import User
 from app.orders import CONFIRMATION_LIFETIME, OrderInfo, OrderPreview, PlaceOrderResult
 from app.user_text import is_question, is_weak_yes, stated_diet, stated_limit
@@ -419,8 +420,12 @@ class Turn:
     ) -> gemini.Answer:
         if self._stopped:
             raise Finished
+        words = ModelText(self._say, lambda: self.state.options)
         with anyio.move_on_after(self._deadline - time.monotonic()) as self._model_scope:
-            return await gemini.ask(prompt.INSTRUCTIONS, steps, tools, self.usage, self._say)
+            try:
+                return await gemini.ask(prompt.INSTRUCTIONS, steps, tools, self.usage, words.add)
+            finally:
+                words.flush()
         raise Finished if self._stopped else TooLong
 
     def _earlier_messages(self) -> list[dict[str, Any]]:
