@@ -42,6 +42,7 @@ export const TurnView = memo(function TurnView({ turn, newest, options }: {
             />
           </div>
         ))}
+        {newest && <StillWorking turn={turn} />}
         {isCutOff(turn) && (
           <p className="text-muted">This answer was interrupted here. Nothing more has happened.</p>
         )}
@@ -66,12 +67,7 @@ function BlockView({ block, turn, newest, options, metrics }: {
   const { event } = block;
   switch (event.type) {
     case "progress":
-      return (
-        <p className="flex items-center gap-2 font-medium text-muted">
-          <Lamp className="size-8 text-ink" busy />
-          {event.stage === "understanding" ? "Reading your message …" : "Choosing for you …"}
-        </p>
-      );
+      return <Progress>{event.stage === "understanding" ? READING : "Choosing for you …"}</Progress>;
     case "options":
       return <DishOptions event={event} current={event === options} />;
     case "approval":
@@ -83,6 +79,24 @@ function BlockView({ block, turn, newest, options, metrics }: {
     case "error":
       return <Problem event={event} text={turn.text} newest={newest} />;
   }
+}
+
+const READING = "Reading your message …";
+
+function Progress({ children }: { children: string }) {
+  return (
+    <p className="flex items-center gap-2 font-medium text-muted">
+      <Lamp className="size-8 text-ink" busy /> {children}
+    </p>
+  );
+}
+
+/** After a finished tool, the model can need seconds. Without a word, it would look stuck. */
+function StillWorking({ turn }: { turn: Turn }) {
+  const { status } = useConversation();
+  const last = turn.events.at(-1)?.type;
+  if (status !== "answering" || (last !== "tool_finished" && last !== "cart")) return null;
+  return <Progress>{turn.text ? READING : "One moment …"}</Progress>;
 }
 
 function OrderInChat({ event: { order } }: { event: EventOf<"order"> }) {

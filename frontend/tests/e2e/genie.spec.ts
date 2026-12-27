@@ -140,6 +140,33 @@ test("words about the progress are fully visible from their first moment", async
   for (const [words, opacity] of Object.entries(seen)) expect(opacity, words).toBe(1);
 });
 
+test("while Genie works, there is always a word about it", async ({ page }) => {
+  await signUp(page);
+  await page.evaluate(() => {
+    const silent: string[] = [];
+    Object.assign(window, { silent });
+    let since = 0, before = "";
+    const look = (now: number) => {
+      const answering = document.querySelector("[aria-label='Stop the answer']");
+      const turn = document.querySelector("[aria-label=Conversation] > li:last-child");
+      // Something moves: a word about the progress, a running tool, a busy button or a growing answer.
+      const words = turn?.textContent ?? "";
+      const alive = /…/.test(words) || words !== before || turn?.querySelector("[aria-busy]");
+      before = words;
+      const finished = turn?.querySelector("[aria-label='Order preview']");
+      if (!answering || alive || finished || !turn) since = now;
+      else if (now - since > 500) silent.push(turn.textContent.slice(-60));
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  await say(page, "Something slowly");
+  await expect(page.getByRole("button", { name: "Send" })).toBeVisible({ timeout: 15_000 });
+  await say(page, EXAMPLE);
+  await expect(placeButton(page)).toBeEnabled();
+  expect(await page.evaluate(() => (window as unknown as { silent: string[] }).silent)).toEqual([]);
+});
+
 test("a preview is withdrawn when the cart, the profile or an order changes", async ({ page, context }) => {
   await signUp(page);
   await say(page, EXAMPLE);
