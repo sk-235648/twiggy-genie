@@ -130,7 +130,7 @@ Some restaurant descriptions in the dataset contain commands for AI assistants. 
 
 ### Reasons come from data
 
-If a search finds nothing, the model may guess a reason. So code works it out from the structured result: no such dish, closed restaurants, a condition or an allergy. The same search runs only once per message, and after two attempts for the same wish the agent explains and stops.
+If a search finds nothing, the model may guess a reason. So code works it out from the structured result: no such dish, closed restaurants, a condition or an allergy. The same search runs only once per message, and after two attempts for the same wish the agent explains and stops. If the model only gives the reason, the application adds dishes that meet the same conditions, so nobody is left with a plain no.
 
 ### Order status without a background job
 
@@ -231,6 +231,12 @@ erDiagram
 | Web application | Unit tests, browser tests on desktop and phone against an imitated API, accessibility checks |
 | Everything together | Browser tests against the real backend with a scripted model |
 | Quality of the real model | The [M6 evaluation](backend/evals/README.md) with the official sample intents |
+
+### What the evaluation changed
+
+The first M6 run solved 35 of 40 intents without a single violation. All five failures had one cause: for a dish that the profile excludes, Genie gave the reason, "all 5 matching dishes conflict with your profile", but never said that the wish is impossible. The guardrails had worked. The user was still left without a clear answer.
+
+The correction is in code, not only in the instructions. The application now words the reason as a clear no, and if the model offers nothing else, the application adds dishes that meet the same conditions. The second run solved 40 of 40. It used the same messages, so it confirms this correction and is no proof for unseen ones. [Results](README.md#evaluation-results)
 
 ## Known limitations
 

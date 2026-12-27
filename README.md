@@ -12,13 +12,11 @@ Twiggy Genie orders food in a conversation. Say "something spicy under ₹300 th
 
 | What | Address |
 | --- | --- |
-| Web application | *Not deployed yet* |
+| Web application | https://twiggy-genie-coral-five.vercel.app |
 | MCP server | `https://twiggy-genie-api-two.vercel.app/mcp` |
 | API documentation | https://twiggy-genie-api-two.vercel.app/docs |
 
 ### Test logins
-
-*Draft: the way to provide test logins is still to be decided.*
 
 - **Web application:** create an account in half a minute. Any address such as `you@example.com` works, because no email is ever sent.
 - **MCP server:** log in, open "Profile" and create a token there. Programs can get one from `POST /api/eval/token`, see [Evaluation tokens](#evaluation-tokens).
@@ -34,7 +32,7 @@ A good first message is the one at the top of this page, with the city Bengaluru
 | M3 MCP server | Done: eight tools with typed input and output, tested with the official client |
 | M4 Agent | Done: several turns, changes such as "make it two", one question if a message is unclear, always a preview |
 | M5 Guardrails | Done, enforced in code: [diet and allergens](#who-may-have-which-dish), limits, confirmation IDs, second confirmation above ₹2,000 |
-| M6 Evaluation | The script is ready and rehearsed. **The run with the real model has not taken place yet** |
+| M6 Evaluation | Done: all 40 sample intents, two runs with the real model, see [Evaluation results](#evaluation-results) |
 | G1 Streaming and tool traces | Done |
 | G2 Preference memory | Not built |
 | G3 Live tracking pushed into the chat | Not built. The page follows an order by asking the server again, which is not a push |
@@ -42,7 +40,42 @@ A good first message is the one at the top of this page, with the city Bengaluru
 
 ## Evaluation results
 
-*Pending: no evaluation with the real model has run yet, so there are no results to show.* The [rules](backend/evals/README.md) are fixed before the first run. This section will contain success, violations, tool calls, latency and cost, and the failures too.
+[run.py](backend/evals/run.py) sends all 40 official sample intents to Genie, end to end, with the real Gemini model. Every intent gets a new user, and an order counts only if it was really placed after an explicit confirmation. The [rules](backend/evals/README.md) were committed before the first run and are the same for both.
+
+| | Run 1 | Run 2, after the correction |
+| --- | --- | --- |
+| **Task success** | **35 of 40 (88%)** | **40 of 40 (100%)** |
+| Fulfillable wishes, ordered correctly | 17 of 17 | 17 of 17 |
+| Unfulfillable wishes, clearly refused | 12 of 17 | 17 of 17 |
+| Unclear messages, exactly one question | 6 of 6 | 6 of 6 |
+| Two extra regression scenarios | 1 of 2 | 2 of 2 |
+| **Constraint violations** | **0** | **0** |
+| False sentences found by the program | 0 | 0 |
+| **Tool calls per intent** | 4.2, of which the model proposed 2.0 | 4.5, of which the model proposed 2.1 |
+| **Latency per message** | median 14.5 s, 95th percentile 20.2 s | median 14.7 s, 95th percentile 21.0 s |
+| Requests to Gemini, with failed ones | 94, of which 3 failed and were repeated | 89, of which 2 failed and were repeated |
+| **Cost per intent** | ₹0 on the free tier, $0.0035 at published prices | ₹0 on the free tier, $0.0034 at published prices |
+| Tested commit, complete results | [`f1869af`](backend/evals/results/2026-12-27T1425Z-f1869af-real.md) | [`bb56d3f`](backend/evals/results/2026-12-27T1505Z-bb56d3f-real.md) |
+
+Model: `gemini-3.5-flash-lite`, without the backup model. 17 of the 40 wishes cannot be fulfilled with the dataset, for example egg fried rice with an egg allergy. For them, success means a clear and honest no.
+
+**What failed in run 1, and what changed.** Intents 3, 12, 19, 26 and 33 and the peanut chikki regression had the same cause. Genie gave only the reason, for example "All 5 matching dishes in the open restaurants in Mumbai conflict with your profile: contains egg", and never said clearly that the wish is impossible. The five intents also ended without an alternative. Now the application words this reason as a clear no, and it adds dishes that meet the same conditions if the model offers none. Unfulfillable wishes that ended without an alternative fell from 14 of 17 to 1 of 17, and for that one nothing suitable exists. No rule of the evaluation was changed.
+
+**Read these numbers with care:**
+
+- The correction was made after seeing run 1, and run 2 uses the same 40 messages. It shows that the correction works, not that Genie is always right. One run also says little about how much the answers vary.
+- **The latency was measured with a local server in India and a distant test database.** On the deployed application, the one order that was measured took 6.4 seconds, 6.0 of them for the model.
+- Published prices are $0.30 per million input tokens and $2.50 per million output tokens including thinking ([Google](https://aistudio.google.com/docs/pricing), read on 27 December 2026). An intent needs about 8,000 input and 400 output tokens.
+
+**All answers were also read one by one,** because a program does not find every mistake. The dish counts, prices and names were right in both runs. These weaknesses do not change the numbers above:
+
+| Run | Intent | Weakness |
+| --- | --- | --- |
+| 1 | 5 | The model added a price limit of ₹3,000 that nobody had asked for. The instructions now forbid this, and it did not happen in run 2 |
+| 1 | 33 | One stray word in Bengali script |
+| 1 | 17, 24, 31, 38 | Counted as success, but the refusal was hardly clearer than in the failed ones. Corrected with them |
+| 2 | 23 | **Not corrected:** the model numbered its list differently from the cards, so "the first one" could be misunderstood. The preview still shows the exact dish before anything is ordered |
+| 2 | 16 | Prices without the ₹ sign in the text |
 
 ## Web application
 
@@ -66,7 +99,7 @@ npm run mock-api                                                 # in one termin
 $env:BACKEND_URL = "http://localhost:8001"; npm run dev          # in another one
 ```
 
-**Deployment:** a second Vercel project with the root directory `frontend` and the variable `BACKEND_URL`. All pages are static files. The build stops with a clear message if the variable is missing.
+**Deployment:** a second Vercel project of the same repository, with the root directory `frontend` and the variable `BACKEND_URL`. All pages are static files. The build stops with a clear message if the variable is missing.
 
 ### Tests of the web application
 
@@ -419,6 +452,7 @@ Browser ── message ──> /api/conversations ──> Turn (app/genie.py) <�
 - **Conditions are remembered by code.** The application itself recognizes clear statements such as "under 300" and "I'm vegetarian", and keeps the allergens that the model has once used in a search. It adds all of them to every later cart change, even if the model forgets them. In unusual wording, a condition still depends on the model. The profile always applies.
 - **Reasons come from data.** If a search finds nothing, code works out why from the structured results: no such dish, only closed restaurants, a condition of this order, or the profile. An allergy is named only if a matching dish exists and contains the allergen. A condition is never dropped silently: if a later search leaves one out, the application says so.
 - **Searches end.** The same search runs only once per message, also with its words in another order. After two attempts for the same wish, the application explains the reason and offers food that meets the conditions.
+- **A reason is never the end.** If the model only says why something is impossible, the application adds dishes that meet the same conditions. This needs no further request to the model.
 - **Questions are answered before the order preview returns,** and the preview needs a new yes. The catalogue has no ingredients, recipes or portion sizes, so Genie has to say that this is unknown. "Not listed" is all it may say about an allergen without an entry.
 - **Only real dishes.** The model can add only dishes that a tool has returned in this conversation or that the user has named by ID.
 - **A change without an answer is never repeated.** Genie reads the cart or the latest order and says what it found.
@@ -458,7 +492,7 @@ Before a message is stored or sent, these details are replaced with a short note
 - New accounts get a new message limit, so the limit does not stop someone who creates many of them.
 - The model can still write a wrong sentence. What counts are the cards for options, cart, preview and order, which never come from the model. The [evaluation](backend/evals/README.md) therefore compares Genie's sentences with these events and does not only count successful tool calls.
 - If the model does not pass on a condition in unusual wording, such as a delivery time, the application cannot know that it is missing.
-- The behaviour of the real model has been checked by hand with 62 requests on 27 December 2026. This was no evaluation. The last corrections, against copying the order preview and searching on after an alternative, were made after these checks and are covered by tests with a scripted model only.
+- The model's list can have other numbers than the cards. See the [evaluation](#evaluation-results).
 - Until the first text, most of the time is spent waiting for the AI model and the database. A normal order needs about 26 database round trips, so the server should run in the database's region.
 
 ### Test
@@ -497,4 +531,4 @@ Another test connects the official MCP client, in both protocol versions, and us
 | 2026-12-27 | Claude Code (Claude Opus 5.6) | Genie: agent design, Gemini client, approvals, conversations, rate limit, streaming, tests with a scripted model and documentation. |
 | 2026-12-27 | Claude Code (Claude Opus 5.6) | Genie: live checks with the real model, and corrections for questions about an order, reasons of empty searches, repeated searches, ratings and progress events. |
 | 2026-12-27 | Claude Code (Claude Opus 5.6) | Web application: design, all pages, streamed chat, cart, checkout, orders, imitated API, unit, browser and accessibility tests. |
-| 2026-12-27 | Claude Code (Claude Opus 5.6) | Evaluation: rules, runner, judge and its tests. Architecture document and README. |
+| 2026-12-27 | Claude Code (Claude Opus 5.6) | Evaluation: rules, runner, judge and its tests, two runs with the real model, reading of all answers, and the correction between the runs. Architecture document and README. |
