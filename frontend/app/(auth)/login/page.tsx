@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
+import { DemoAccess } from "@/components/demo-access";
+
 import { LoginForm } from "./form";
 
 export const metadata: Metadata = { title: "Log in" };
@@ -13,6 +15,7 @@ export default function LoginPage() {
         Log in and tell Genie what you feel like eating. It orders only after your yes.
       </p>
       <Suspense fallback={null}><LoginForm /></Suspense>
+      <DemoAccess />
     </>
   );
 }
