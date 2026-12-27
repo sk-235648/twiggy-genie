@@ -91,7 +91,7 @@ sequenceDiagram
     A-->>W: placed order
 ```
 
-Every arrow to the browser is one typed event in a stream (Server-Sent Events). Cards, cart and order come from tool results and never from the model's text. If the model writes a wrong sentence, the card next to it still shows the truth.
+Every arrow to the browser is one typed event in a stream (Server-Sent Events). Cards, cart and order come from tool results and never from the model's text. If the model writes a wrong sentence, the card next to it still shows the truth. Only the application numbers the dishes, so "the second one" always means card 2.
 
 ## Main decisions
 

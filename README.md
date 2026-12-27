@@ -18,7 +18,16 @@ Twiggy Genie orders food in a conversation. Say "something spicy under ₹300 th
 
 ### Test logins
 
-- **Web application:** create an account in half a minute. Any address such as `you@example.com` works, because no email is ever sent.
+Two synthetic demo accounts with different profiles:
+
+| Email | Profile |
+| --- | --- |
+| `demo.vegetarian@example.com` | Vegetarian, peanut allergy, Bengaluru, usual budget ₹400 |
+| `demo.nonveg@example.com` | No diet, shellfish allergy, Mumbai, usual budget ₹800 |
+
+*Draft, to be decided: the passwords are not in this public repository. Evaluators receive them privately together with the submission.*
+
+- **Own account:** takes half a minute and has its own cart, while everybody who uses a demo account shares its cart and orders. Any address such as `you@example.com` works, because no email is ever sent.
 - **MCP server:** log in, open "Profile" and create a token there. Programs can get one from `POST /api/eval/token`, see [Evaluation tokens](#evaluation-tokens).
 
 A good first message is the one at the top of this page, with the city Bengaluru.
@@ -64,7 +73,7 @@ Model: `gemini-3.5-flash-lite`, without the backup model. 17 of the 40 wishes ca
 **Read these numbers with care:**
 
 - The correction was made after seeing run 1, and run 2 uses the same 40 messages. It shows that the correction works, not that Genie is always right. One run also says little about how much the answers vary.
-- **The latency was measured with a local server in India and a distant test database.** On the deployed application, the one order that was measured took 6.4 seconds, 6.0 of them for the model.
+- **The latency was measured with a local server in India and a distant test database.** On the deployed application, the two orders that were measured took 6.4 and 5.2 seconds, of which the model needed 6.0 and 4.9.
 - Published prices are $0.30 per million input tokens and $2.50 per million output tokens including thinking ([Google](https://aistudio.google.com/docs/pricing), read on 27 December 2026). An intent needs about 8,000 input and 400 output tokens.
 
 **All answers were also read one by one,** because a program does not find every mistake. The dish counts, prices and names were right in both runs. These weaknesses do not change the numbers above:
@@ -74,8 +83,10 @@ Model: `gemini-3.5-flash-lite`, without the backup model. 17 of the 40 wishes ca
 | 1 | 5 | The model added a price limit of ₹3,000 that nobody had asked for. The instructions now forbid this, and it did not happen in run 2 |
 | 1 | 33 | One stray word in Bengali script |
 | 1 | 17, 24, 31, 38 | Counted as success, but the refusal was hardly clearer than in the failed ones. Corrected with them |
-| 2 | 23 | **Not corrected:** the model numbered its list differently from the cards, so "the first one" could be misunderstood. The preview still shows the exact dish before anything is ordered |
+| 2 | 23 | The model numbered its own list 1 to 3, but these were cards 2 to 4. So "the first one" could be misunderstood, although the preview still shows the exact dish before anything is ordered |
 | 2 | 16 | Prices without the ₹ sign in the text |
+
+**Changed after run 2, and not covered by these numbers:** if the model numbers a dish, code replaces the number with the one of its card. The instructions now also ask for the ₹ sign. The first change is tested with a scripted model and with all recorded answers of both runs. The second one depends on the model and has not been measured.
 
 ## Web application
 
@@ -455,6 +466,7 @@ Browser ── message ──> /api/conversations ──> Turn (app/genie.py) <�
 - **A reason is never the end.** If the model only says why something is impossible, the application adds dishes that meet the same conditions. This needs no further request to the model.
 - **Questions are answered before the order preview returns,** and the preview needs a new yes. The catalogue has no ingredients, recipes or portion sizes, so Genie has to say that this is unknown. "Not listed" is all it may say about an allergen without an entry.
 - **Only real dishes.** The model can add only dishes that a tool has returned in this conversation or that the user has named by ID.
+- **Only the cards number the dishes.** "The second one" means card 2. If the model numbers a list in its text, code replaces these numbers with those of the cards.
 - **A change without an answer is never repeated.** Genie reads the cart or the latest order and says what it found.
 - **No transaction is open while the model works.** Conversations are stored in PostgreSQL, and any server instance can answer the next message.
 
@@ -492,7 +504,6 @@ Before a message is stored or sent, these details are replaced with a short note
 - New accounts get a new message limit, so the limit does not stop someone who creates many of them.
 - The model can still write a wrong sentence. What counts are the cards for options, cart, preview and order, which never come from the model. The [evaluation](backend/evals/README.md) therefore compares Genie's sentences with these events and does not only count successful tool calls.
 - If the model does not pass on a condition in unusual wording, such as a delivery time, the application cannot know that it is missing.
-- The model's list can have other numbers than the cards. See the [evaluation](#evaluation-results).
 - Until the first text, most of the time is spent waiting for the AI model and the database. A normal order needs about 26 database round trips, so the server should run in the database's region.
 
 ### Test
