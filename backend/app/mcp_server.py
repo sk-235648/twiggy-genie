@@ -41,6 +41,9 @@ from app.models import User
 
 logger = logging.getLogger(__name__)
 
+# Genie recognizes this answer, because after it a change may or may not have happened.
+UNAVAILABLE = "The service is temporarily unavailable. Try again shortly."
+
 
 # Who is calling
 
@@ -112,7 +115,7 @@ def _current_user() -> Iterator[tuple[Session, User]]:
     except (SQLAlchemyError, DatabaseConfigError) as error:
         # The SDK would log the original error, which can contain hostnames.
         logger.error("Database failure: %s", safe_reason(error))
-        raise ToolError("The service is temporarily unavailable. Try again shortly.") from None
+        raise ToolError(UNAVAILABLE) from None
 
 
 # Tools
