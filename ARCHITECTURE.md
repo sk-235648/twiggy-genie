@@ -214,7 +214,7 @@ erDiagram
 | Decision | Gained | Paid |
 |---|---|---|
 | One process for REST, MCP and agent | One deployment, one set of rules, no network between them | They cannot be scaled separately |
-| No agent framework, but about 2,400 lines of our own, including conversations, privacy and the Gemini client | Every step can be read and tested. Approvals fit exactly | Own code to maintain |
+| No agent framework, but about 2,500 lines of our own, including conversations, privacy and the Gemini client | Every step can be read and tested. Approvals fit exactly | Own code to maintain |
 | Free Gemini tier | No cost | 500 requests per day for everybody, and Google may use the messages. The page says so next to the input. Cart and checkout work without the model |
 | A small, fast model | Short answers, high limits | It makes more mistakes, so more of the work is done by code |
 | PostgreSQL also for conversations and rate limits | No second system. Any instance can continue a conversation | More round trips: about 26 for one order |

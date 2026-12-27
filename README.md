@@ -169,6 +169,18 @@ From `backend/`:
 - Swagger documentation: http://127.0.0.1:8000/docs
 - OpenAPI schema: http://127.0.0.1:8000/openapi.json
 
+### Deploy
+
+One Vercel project with the root directory `backend`. It finds the FastAPI application by itself. Apply the [migrations](#migrations) and [load the catalogue](#load-the-catalogue) first, then set these variables:
+
+| Variable | Value |
+| --- | --- |
+| `DATABASE_URL` | Neon's pooled connection string, see [Database](#database) |
+| `MCP_PUBLIC_HOST` | The public hostname without `https://`. Otherwise `/mcp` answers only to localhost |
+| `GEMINI_API_KEY` | See [Models and quota](#models-and-quota). Without it, only the chat is missing |
+
+The [web application](#web-application) is a project of its own.
+
 ### Database
 
 Twiggy Genie uses PostgreSQL, hosted on [Neon](https://neon.com). Create a Neon project, open its connection details and copy two connection strings into `backend/.env`:
@@ -438,6 +450,29 @@ To try it, start the application, get a token (see [Try it locally](#try-it-loca
   }
 }
 ```
+
+#### Try it with MCP Inspector
+
+The official [MCP Inspector](https://github.com/modelcontextprotocol/inspector) shows all tools with their schemas and calls them by hand. These commands were tested with version 2.21.0, which needs Node.js 22.23.4, 24.22.1 or a newer version of these lines. The first two create a new user and keep the token in a variable, so it does not end up in the command history:
+
+```powershell
+$body = '{"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}'
+$token = (Invoke-RestMethod https://twiggy-genie-api-two.vercel.app/api/eval/token -Method Post -ContentType "application/json" -Body $body).token
+npx @modelcontextprotocol/inspector@2.21.0 --web --transport http --server-url https://twiggy-genie-api-two.vercel.app/mcp --header "Authorization: Bearer $token"
+```
+
+Open the address that the last command prints, switch the server on and choose "Tools". A complete order:
+
+1. `search_restaurants` with `max_price` 299 and `min_spice` 3. Copy a `dish_id` from the result.
+2. `add_to_cart` with this `dish_id`.
+3. `place_order` with an invented `confirmation_id`. It is refused, and nothing is ordered.
+4. `preview_order`. Copy the `confirmation_id`, which is valid for five minutes.
+5. `place_order` with it, then `track_order`.
+6. `cancel_order` with the `order_id`, within 90 seconds after the order.
+
+For a local server, use `http://localhost:8000` in both addresses. If the Inspector answers 401, the token is missing, mistyped or older than 90 days.
+
+#### Rules of the server
 
 - **Users stay separate.** The user comes only from the token, which is checked on every request. No tool accepts a user ID, and nothing about a user is kept between requests. Each call reads the current profile in its own short transaction.
 - **Unknown arguments are refused.** The SDK would drop them silently, so a small middleware checks them first. The SDK marks its middleware interface as provisional, which is one reason why the version is pinned.
