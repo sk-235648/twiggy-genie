@@ -212,9 +212,10 @@ def _conflicts(result: Result) -> tuple[int, list[str]] | None:
 
 
 def _conflict_sentence(where: str, dishes: int, reasons: list[str]) -> str:
-    which = "The only matching dish" if dishes == 1 else f"All {dishes} matching dishes"
-    verb = "conflicts" if dishes == 1 else "conflict"
-    return f"{which} {where} {verb} with your profile: {', '.join(reasons)}."
+    which = "the only matching dish" if dishes == 1 else f"any of the {dishes} matching dishes"
+    verb = "it conflicts" if dishes == 1 else "they conflict"
+    return (f"I can’t offer you {which} {where}, because {verb} with your profile: "
+            f"{', '.join(reasons)}.")
 
 
 def what_changed(before: Lookup, now: Lookup, result: Result) -> str | None:

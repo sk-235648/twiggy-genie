@@ -59,7 +59,7 @@ def test_an_allergy_is_the_reason_only_if_the_dish_exists(pune, menu, repeated_b
     allergic = user(allergens=["peanut"])
     # The model often repeats the profile in the filters. That must not hide the reason.
     reason = explain(allergic, menu=menu, dish="chikki", exclude_allergens=repeated_by_model)
-    assert reason.startswith("The only matching dish")
+    assert reason.startswith("I can’t offer you the only matching dish")
     assert reason.endswith("conflicts with your profile: contains peanut.")
 
     reason = explain(allergic, menu=menu, dish="pizza", exclude_allergens=repeated_by_model)

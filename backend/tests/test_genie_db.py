@@ -520,6 +520,42 @@ def test_a_search_ends_after_two_attempts_with_the_true_reason(
         assert events.cart["items"] == [] and events.all("approval") == []
 
 
+@pytest.mark.parametrize(("limit", "conditions"), [
+    (None, ""), (299, " and these conditions: up to ₹299 per dish"),
+])
+def test_a_reason_is_never_the_end(official_catalogue, model, limit, conditions):
+    """The real model often gave only the reason, which left the user with nothing."""
+    model.will(
+        [("search_restaurants", {"dish": "prawn curry", "max_price": limit})],
+        ["That is not possible with your allergy."],
+    )
+    with live_server() as url:
+        chat = Chat(url, city="Chennai", diet="nonveg", allergens=["shellfish"])
+        events = chat.send("I want prawn curry")
+
+    [found] = results(model.requests[-1]["steps"])
+    assert found["reason"].startswith("I can’t offer you any of the ")
+    assert found["reason"].endswith("they conflict with your profile: contains shellfish.")
+    assert events.text == (
+        "That is not possible with your allergy.\n\n"
+        f"These dishes fit your profile{conditions}. Would you like one of them?"
+    )
+    offered = events.one("options")["options"]
+    assert offered and all("shellfish" not in dish["allergens"] for dish in offered)
+    assert all(dish["price"] <= (limit or 10_000) for dish in offered)
+    # Showing them costs no further request, and changes nothing.
+    assert len(model.requests) == 2
+    assert events.cart["items"] == [] and events.all("approval") == []
+
+
+def test_other_restaurants_are_not_offered_with_a_filled_cart(chat, model):
+    fill(chat)
+    model.will([("search_restaurants", {"dish": "pizza"})], ["There is no pizza."])
+    events = chat.send("and a pizza")
+    assert events.text == "There is no pizza."
+    assert events.all("options") == []
+
+
 def test_the_model_cannot_search_on_after_an_alternative(official_catalogue, model):
     """What the real model did in a live check, with five searches and no answer at the end."""
     model.will(
@@ -567,7 +603,8 @@ def test_a_condition_is_never_dropped_silently(chat, model):
     events = chat.send("I'm vegetarian. Is there chicken?")
     [asked, *_] = [e["arguments"] for e in events.all("tool_started") if e["by"] == "model"]
     assert asked == {"dish": "chicken", "vegetarian_only": True}
-    assert events.all("options") == []
+    # What is offered instead keeps the condition, too.
+    assert all(dish["veg_type"] == "veg" for dish in events.one("options")["options"])
 
 
 def test_a_condition_can_still_be_withdrawn_by_the_user(chat, model):
@@ -593,7 +630,10 @@ def test_two_wishes_and_a_repeated_result(chat, model):
         ("search_restaurants", {"dish": dish}) for dish in ("pizza", "sushi", "dosa")
     )
     model.will([pizza], [sushi], ["They have neither pizza nor sushi."])
-    assert chat.send("a pizza and a sushi").text == "They have neither pizza nor sushi."
+    assert chat.send("a pizza and a sushi").text == (
+        "They have neither pizza nor sushi.\n\n"
+        "These dishes fit your profile. Would you like one of them?"
+    )
 
     # A repeated search with a result costs no tool call, and the cards are shown once.
     model.will([dosa], [dosa], ["There is one dosa."])

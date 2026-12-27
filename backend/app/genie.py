@@ -391,6 +391,7 @@ class Turn:
             if not answer.calls:
                 if not answer.text.strip():
                     self._say("I am not sure how to help with that. What would you like to eat?")
+                await self._avoid_dead_end()
                 await self._return_to_preview()
                 return
             steps += answer.steps
@@ -601,8 +602,9 @@ class Turn:
                 f"{dish.dish_id}: {dish.name} from {place}, {rupees(dish.price)}"
                 for dish, place, _ in others
             ],
-            "next": "Tell the user this reason, or search once more for the closest alternative. "
-            "Only if the user has clearly withdrawn a condition, call add_to_cart with "
+            "next": "Tell the user clearly that this is not possible and give this reason, or search "
+            "once more for the closest alternative. If you do not search, the application shows "
+            "other suitable food by itself, so do not offer to look for something. Only if the user has clearly withdrawn a condition, call add_to_cart with "
             "lift_restrictions. The application then asks the user.",
         }
 
@@ -615,16 +617,29 @@ class Turn:
         if self._offered:
             self._say("Would you like one of the dishes above?")
         else:
-            others = searches.anything_else(attempts[0][0])
-            result = await self._find(others, "application")
-            demanded = ", ".join(searches.conditions(others).values())
-            fits = "your profile" + (f" and these conditions: {demanded}" if demanded else "")
-            if searches.found(result):
-                self._offer_search(result)
-                self._say(f"These dishes fit {fits}. Would you like one of them?")
-            else:
-                self._say(f"At the moment, nothing else fits {fits}. What may I change?")
+            await self._offer_other_food(attempts[0][0])
         raise Finished
+
+    async def _avoid_dead_end(self) -> None:
+        """If the model only gave a reason for finding nothing, show what is possible instead.
+
+        Not with a filled cart, because dishes of other restaurants could not be added to it.
+        """
+        if self._found_nothing and not self._offered and not self.cart.items:
+            self._new_paragraph = True
+            await self._offer_other_food(self._found_nothing[0][0])
+
+    async def _offer_other_food(self, lookup: searches.Lookup) -> None:
+        """Whatever meets the same conditions, without a further request to the model."""
+        others = searches.anything_else(lookup)
+        result = await self._find(others, "application")
+        demanded = ", ".join(searches.conditions(others).values())
+        fits = "your profile" + (f" and these conditions: {demanded}" if demanded else "")
+        if searches.found(result):
+            self._offer_search(result)
+            self._say(f"These dishes fit {fits}. Would you like one of them?")
+        else:
+            self._say(f"At the moment, nothing else fits {fits}. What may I change?")
 
     def _offer_search(self, result: SearchResult) -> dict[str, Any]:
         return {
