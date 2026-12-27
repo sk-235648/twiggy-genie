@@ -86,6 +86,7 @@ test("after an expired session, a draft returns only to its owner", async ({ pag
   await expect(page.getByLabel("Message to Genie")).toHaveValue("Two dosas, please");
 
   await context.clearCookies(); // now another person continues in the same tab
+  await page.goto("about:blank"); // or the page could go to the login by itself and interrupt the next step
   await signUp(page);
   await expect(page.getByLabel("Message to Genie")).toHaveValue("");
 });
