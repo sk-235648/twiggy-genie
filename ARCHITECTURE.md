@@ -140,6 +140,10 @@ The status is calculated from the time of the order whenever someone asks. This 
 
 The web application forwards `/api/*` to the backend, so the browser sees a single website. The session cookie can stay `HttpOnly`, `Secure` and `SameSite=Lax`, and there is no CORS. The backend additionally refuses every change that does not come from its own pages (`Sec-Fetch-Site`). `/mcp` is not forwarded: assistants connect directly to the backend.
 
+### Demo access without a shared password
+
+Evaluators need logins, but a published password would be a secret in the repository, and everybody would share one cart. So the login page creates a new account with a fictional profile, through the normal signup and with a random password that nobody ever sees. The backend does not know that it is a demo, so there is no second way in that could go wrong. The price: such an account is lost after logging out, and unused ones stay in the database.
+
 ### Interrupted answers are never repeated
 
 A message carries a turn number and is accepted once. If the connection breaks, the web application only reads: it asks for the conversation until the answer is complete, and then shows what really happened. It never sends the message again by itself, because "add one more" would then add two.

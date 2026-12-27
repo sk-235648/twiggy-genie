@@ -16,27 +16,34 @@ Twiggy Genie orders food in a conversation. Say "something spicy under ₹300 th
 | MCP server | `https://twiggy-genie-api-two.vercel.app/mcp` |
 | API documentation | https://twiggy-genie-api-two.vercel.app/docs |
 
-### Test logins
+## Test Logins
 
-Two synthetic demo accounts with different profiles:
+**No password is needed.** Open https://twiggy-genie-coral-five.vercel.app/login and choose a profile under "Just looking? Try a demo":
 
-| Email | Profile |
-| --- | --- |
-| `demo.vegetarian@example.com` | Vegetarian, peanut allergy, Bengaluru, usual budget ₹400 |
-| `demo.nonveg@example.com` | No diet, shellfish allergy, Mumbai, usual budget ₹800 |
+| Button | Diet | Allergy | City | Usual budget |
+| --- | --- | --- | --- | --- |
+| **Vegetarian** | Vegetarian | Peanut | Bengaluru | ₹400 |
+| **Non-vegetarian** | No restriction | Shellfish | Mumbai | ₹800 |
 
-*Draft, to be decided: the passwords are not in this public repository. Evaluators receive them privately together with the submission.*
+One click creates a fresh account with this profile, logs in and opens the chat. A good first message for the first profile: "Order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian."
 
-- **Own account:** takes half a minute and has its own cart, while everybody who uses a demo account shares its cart and orders. Any address such as `you@example.com` works, because no email is ever sent.
-- **MCP server:** log in, open "Profile" and create a token there. Programs can get one from `POST /api/eval/token`, see [Evaluation tokens](#evaluation-tokens).
+**How it works:** the page uses the normal signup with a random address and a random password from the browser's secure random source. The password is sent once and never shown or stored. There is no shared password, no special endpoint and no way around the login.
 
-A good first message is the one at the top of this page, with the city Bengaluru.
+**Good to know:**
+
+- Every click creates a separate account with its own cart, orders and conversation. Two evaluators never see each other.
+- A demo account stays open in the same browser for up to seven days. **After logging out, nobody can open it again.** Just create another one.
+- All visitors share a free Gemini quota of 500 requests per day, and an order needs two or three. If it is used up, the chat says so. Restaurants, cart, checkout, orders and the MCP server keep working. The quota starts again at midnight Pacific time.
+
+**Or sign up by hand,** to use your own profile or to log in again later: choose "Create an account" on the login page. Any address such as `you@example.com` works, because no email is ever sent. The password needs at least eight characters.
+
+**MCP server:** log in, open "Profile" and create a token there. Programs can get a user and a token from `POST /api/eval/token`, see [Evaluation tokens](#evaluation-tokens) and [MCP Inspector](#try-it-with-mcp-inspector).
 
 ## Feature status
 
 | Requirement | Status |
 | --- | --- |
-| M1 Accounts and profile | Done: signup, login, address, diet, allergens, budget |
+| M1 Accounts and profile | Done: signup, login, address, diet, allergens, budget. [Demo access](#test-logins) with one click |
 | M2 Commerce API and order simulator | Done |
 | M3 MCP server | Done: eight tools with typed input and output, tested with the official client |
 | M4 Agent | Done: several turns, changes such as "make it two", one question if a message is unclear, always a preview |
@@ -121,7 +128,7 @@ npm run typecheck; npm run lint; npm test
 $env:BACKEND_URL = "http://localhost:8101"; npm run build; npm run test:browser
 ```
 
-The browser tests use the installed Chrome, on a computer and a phone screen, and the imitated API. They cover accounts, chat, approvals, interrupted answers, cart, checkout, orders, keyboard use and an automatic accessibility check.
+The browser tests use the installed Chrome, on a computer and a phone screen, and the imitated API. They cover accounts, demo access, chat, approvals, interrupted answers, cart, checkout, orders, keyboard use and an automatic accessibility check.
 
 A second set of browser tests uses the real backend with the isolated [test database](#test) and a scripted model:
 
@@ -536,7 +543,7 @@ Before a message is stored or sent, these details are replaced with a short note
 #### Known limitations of Genie
 
 - The fixed sentences around previews and orders are English. The model answers in the user's language.
-- New accounts get a new message limit, so the limit does not stop someone who creates many of them.
+- New accounts get a new message limit, so the limit does not stop someone who creates many of them. About four busy accounts can use up the free Gemini quota of a day.
 - The model can still write a wrong sentence. What counts are the cards for options, cart, preview and order, which never come from the model. The [evaluation](backend/evals/README.md) therefore compares Genie's sentences with these events and does not only count successful tool calls.
 - If the model does not pass on a condition in unusual wording, such as a delivery time, the application cannot know that it is missing.
 - Until the first text, most of the time is spent waiting for the AI model and the database. A normal order needs about 26 database round trips, so the server should run in the database's region.
@@ -577,4 +584,5 @@ Another test connects the official MCP client, in both protocol versions, and us
 | 2026-12-27 | Claude Code (Claude Opus 5.6) | Genie: agent design, Gemini client, approvals, conversations, rate limit, streaming, tests with a scripted model and documentation. |
 | 2026-12-27 | Claude Code (Claude Opus 5.6) | Genie: live checks with the real model, and corrections for questions about an order, reasons of empty searches, repeated searches, ratings and progress events. |
 | 2026-12-27 | Claude Code (Claude Opus 5.6) | Web application: design, all pages, streamed chat, cart, checkout, orders, imitated API, unit, browser and accessibility tests. |
+| 2026-12-27 | Claude Code (Claude Opus 5.6) | Demo access with one click: design, tests and documentation. |
 | 2026-12-27 | Claude Code (Claude Opus 5.6) | Evaluation: rules, runner, judge and its tests, two runs with the real model, reading of all answers, and the correction between the runs. Architecture document and README. |
