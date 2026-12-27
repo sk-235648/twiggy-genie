@@ -37,6 +37,15 @@ def test_url():
     return isolated_url(real_settings)
 
 
+@pytest.fixture(autouse=True)
+def own_catalogue(request, monkeypatch):
+    """A file can use both catalogues below. Without this, every test would get the one created last."""
+    for name in ("official_catalogue", "kitchens"):
+        if name in request.fixturenames:
+            engine = request.getfixturevalue(name)
+            monkeypatch.setattr(db, "get_engine", lambda: engine)
+
+
 @pytest.fixture(scope="module")
 def official_catalogue(test_url):
     """The application on a temporary schema that contains the official dataset."""
