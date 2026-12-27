@@ -126,6 +126,8 @@ test("the five stages are readable next to each other on small phones", async ({
     if (status !== "Placed") await expect(page.locator("[aria-current=step]", { hasText: status })).toBeVisible({ timeout: 20_000 });
     for (const width of [320, 360, 390]) {
       await page.setViewportSize({ width, height: 700 });
+      // The styles for the new width apply from the next frame on.
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
       const names = await page.getByRole("list", { name: "Order status" }).evaluate((list) =>
         [...list.querySelectorAll("li > span:last-child")].map((name) => {
           const range = document.createRange();
