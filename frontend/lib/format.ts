@@ -55,6 +55,15 @@ export const STATUS: Record<Order["status"], string> = {
   CANCELLED: "Cancelled",
 };
 
+/** The heading above an order that is not finished. */
+export const STAGE: Record<Order["status"], string> = {
+  ...STATUS,
+  PLACED: "Order placed",
+  ACCEPTED: "Order accepted",
+  PREPARING: "Being prepared",
+  OUT_FOR_DELIVERY: "On its way to you",
+};
+
 export function restrictionTexts(restrictions: Restrictions): string[] {
   return [
     restrictions.max_total !== null ? `Up to ${rupees(restrictions.max_total)}` : "",

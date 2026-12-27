@@ -51,7 +51,7 @@ function DishCard({ option, current }: { option: Option; current: boolean }) {
     >
       <div
         className={clsx(
-          "grid w-12 shrink-0 place-items-center font-display text-3xl font-extrabold",
+          "grid w-10 shrink-0 place-items-center font-display text-2xl font-extrabold",
           current ? (HEAT[option.spice_level] ?? "bg-sand") : "bg-sand text-muted",
         )}
       >

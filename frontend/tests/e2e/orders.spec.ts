@@ -1,10 +1,20 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { changes, closeCart, conversation, EXAMPLE, openCart, placeButton, say, signUp } from "./helpers";
+import {
+  changes, closeCart, conversation, EXAMPLE, newChat, openCart, placeButton, say, signUp,
+} from "./helpers";
 
 async function fillCart(page: Page) {
   await say(page, EXAMPLE);
   await expect(placeButton(page)).toBeEnabled({ timeout: 15_000 });
+  return openCart(page);
+}
+
+/** Without a preview in the chat. */
+async function fillCartOnly(page: Page) {
+  await say(page, EXAMPLE);
+  await expect(placeButton(page)).toBeEnabled({ timeout: 15_000 });
+  await newChat(page);
   return openCart(page);
 }
 
@@ -87,24 +97,58 @@ test("check out without Genie: address, two confirmations, tracking and history"
   await expect(checkout.getByText("Confirmation 2 of 2")).toBeVisible();
   expect(sent.filter((request) => request === "POST /api/orders")).toHaveLength(1);
   await checkout.getByRole("button", { name: "Yes, really order for ₹2,720" }).click();
-  await expect(checkout.getByText("Your order is placed.")).toBeVisible();
+  await expect(checkout.getByText("Order placed! Track its progress below.")).toBeVisible();
   await page.keyboard.press("Escape");
   await closeCart(page);
 
   await page.getByRole("link", { name: "Orders" }).click();
-  await expect(page.getByRole("heading", { name: "On its way to you" })).toBeVisible();
+  // The heading always says what the status says, and changes with it without a reload.
   const step = (name: string) => page.locator("[aria-current=step]", { hasText: name });
-  await expect(step("Preparing")).toBeVisible({ timeout: 20_000 }); // without a reload
-  await expect(page.getByRole("button", { name: "Cancel order" })).toHaveCount(0);
+  for (const [status, heading] of [
+    ["Accepted", "Order accepted"], ["Preparing", "Being prepared"], ["On the way", "On its way to you"],
+  ] as const) {
+    await expect(step(status)).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("heading", { name: heading })).toBeVisible();
+    if (status === "Preparing") await expect(page.getByRole("button", { name: "Cancel order" })).toHaveCount(0);
+  }
   await expect(page.getByRole("heading", { name: "Earlier" })).toBeVisible({ timeout: 20_000 });
+});
+
+test("the five stages are readable next to each other on small phones", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "for phones");
+  test.setTimeout(90_000);
+  await signUp(page);
+  await say(page, EXAMPLE);
+  await placeButton(page).click();
+  await expect(conversation(page).getByText(/is placed\. You can cancel it/)).toBeVisible();
+  await page.getByRole("link", { name: "Orders" }).click();
+  for (const status of ["Placed", "Preparing", "On the way"]) { // the current one is bold and wider
+    if (status !== "Placed") await expect(page.locator("[aria-current=step]", { hasText: status })).toBeVisible({ timeout: 20_000 });
+    for (const width of [320, 360, 390]) {
+      await page.setViewportSize({ width, height: 700 });
+      const names = await page.getByRole("list", { name: "Order status" }).evaluate((list) =>
+        [...list.querySelectorAll("li > span:last-child")].map((name) => {
+          const range = document.createRange();
+          range.selectNodeContents(name.firstChild!);
+          const { left, right } = range.getBoundingClientRect();
+          return { left, right, size: parseFloat(getComputedStyle(name).fontSize) };
+        }));
+      expect(names).toHaveLength(5);
+      names.forEach(({ left, right, size }, index) => {
+        expect(size).toBeGreaterThanOrEqual(11);
+        expect(left, `${status}, name ${index + 1} at ${width}`).toBeGreaterThan(index ? names[index - 1]!.right + 3 : 16);
+        expect(right).toBeLessThan(width - 16);
+      });
+    }
+  }
 });
 
 test("an order is cancelled with two clicks", async ({ page }) => {
   await signUp(page);
-  const cart = await fillCart(page);
+  const cart = await fillCartOnly(page);
   await cart.getByRole("button", { name: "Check out" }).click();
   await page.getByRole("dialog", { name: "Check out" }).getByRole("button", { name: /^Place order/ }).click();
-  await expect(page.getByText("Your order is placed.")).toBeVisible();
+  await expect(page.getByText("Order placed! Track its progress below.")).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "Cancel order" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Yes, cancel it" }).click();
   await expect(page.getByRole("dialog").getByText("Cancelled", { exact: true })).toBeVisible();
@@ -112,7 +156,7 @@ test("an order is cancelled with two clicks", async ({ page }) => {
 
 test("a lost answer to an order is checked with the same confirmation", async ({ page }) => {
   await signUp(page);
-  const cart = await fillCart(page);
+  const cart = await fillCartOnly(page);
   await cart.getByRole("button", { name: "Check out" }).click();
   const checkout = page.getByRole("dialog", { name: "Check out" });
   const confirmations: string[] = [];
@@ -127,7 +171,7 @@ test("a lost answer to an order is checked with the same confirmation", async ({
   await expect(checkout.getByText("Checking again cannot order twice.")).toBeVisible();
   expect(confirmations).toHaveLength(1);
   await checkout.getByRole("button", { name: "Check again" }).click();
-  await expect(checkout.getByText("Your order is placed.")).toBeVisible();
+  await expect(checkout.getByText("Order placed! Track its progress below.")).toBeVisible();
   expect(new Set(confirmations).size).toBe(1);
   await page.keyboard.press("Escape");
   await closeCart(page);

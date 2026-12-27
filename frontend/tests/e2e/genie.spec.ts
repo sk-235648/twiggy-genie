@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import {
-  changes, closeCart, conversation, EXAMPLE, messagesIn, openCart, placeButton, say, signUp,
+  changes, closeCart, conversation, EXAMPLE, messagesIn, newChat, openCart, placeButton, say, signUp,
 } from "./helpers";
 
 test("the official example, from the first word to the cancelled order", async ({ page }) => {
@@ -34,6 +34,11 @@ test("the official example, from the first word to the cancelled order", async (
   await page.locator("summary", { hasText: "Searched restaurants" }).click();
   await expect(page.getByText("search_restaurants", { exact: true })).toBeVisible();
   await expect(page.getByText('"max_eta_minutes": 30')).toBeVisible();
+  // The numbers of the AI are there for whoever opens them.
+  await expect(page.getByText("Tokens read")).toBeHidden();
+  await page.locator("summary", { hasText: "Finished in" }).click();
+  await expect(page.getByText("Tokens read")).toBeVisible();
+  await expect(page.getByText("8,240")).toBeVisible();
   await placeButton(page).dblclick();
   await expect(conversation(page).getByText(/is placed\. You can cancel it/)).toBeVisible();
   expect(messagesIn(sent)).toBe(2);
@@ -72,12 +77,75 @@ test("quick clicks on a card add the dish once", async ({ page }) => {
   await expect(page.getByText("1 in cart")).toBeVisible();
 });
 
-test("a preview is withdrawn when the cart, the profile or an order changes", async ({ page }) => {
+test("the cart leads to Genie's preview instead of a second checkout", async ({ page }) => {
+  await signUp(page);
+  await say(page, EXAMPLE);
+  await expect(placeButton(page)).toBeEnabled();
+  const sent = changes(page);
+  const preview = page.getByRole("group", { name: "Order preview" });
+
+  let cart = await openCart(page);
+  await expect(cart.getByRole("button", { name: "Check out" })).toHaveCount(0);
+  await cart.getByRole("button", { name: "Review order" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(preview).toBeFocused();
+  await expect(placeButton(page)).toBeInViewport({ ratio: 1 });
+
+  // From another page, too.
+  await page.getByRole("link", { name: "Orders" }).click();
+  await expect(page.getByRole("heading", { name: "Your orders" })).toBeVisible();
+  await page.getByRole("button", { name: /^Cart/ }).click();
+  await page.getByRole("button", { name: "Review order" }).click();
+  await expect(preview).toBeFocused();
+  await expect(placeButton(page)).toBeInViewport({ ratio: 1 });
+  expect(sent).toEqual([]); // looking changes nothing
+
+  // Once the preview is outdated, the cart has its own checkout again.
+  cart = await openCart(page);
+  await cart.getByRole("button", { name: /^Remove Mysore/ }).click();
+  await expect(cart.getByText("Your plate is empty")).toBeVisible();
+  await closeCart(page);
+  await say(page, "Something sweeter");
+  await page.getByRole("button", { name: "Add option 1, Pav Bhaji (Regular)" }).click();
+  await expect(placeButton(page)).toBeEnabled();
+  cart = await openCart(page);
+  await expect(cart.getByRole("button", { name: "Review order" })).toBeEnabled();
+  await cart.getByRole("button", { name: "One more" }).click();
+  await expect(cart.getByRole("button", { name: "Check out" })).toBeEnabled();
+  await expect(cart.getByRole("button", { name: "Review order" })).toHaveCount(0);
+});
+
+test("words about the progress are fully visible from their first moment", async ({ page }) => {
+  await signUp(page);
+  // Looks at every frame, because a fade would be over before anybody could check it.
+  await page.evaluate(() => {
+    const seen: Record<string, number> = {};
+    Object.assign(window, { seen });
+    const look = () => {
+      for (const element of document.querySelectorAll("[aria-label=Conversation] p, [aria-label=Conversation] summary")) {
+        const words = /(Reading your message|Choosing for you|Searching restaurants|Preparing your order)/.exec(element.textContent)?.[0];
+        if (!words) continue;
+        let opacity = 1;
+        for (let at: Element | null = element; at; at = at.parentElement) opacity *= Number(getComputedStyle(at).opacity);
+        seen[words] = Math.min(seen[words] ?? 1, opacity);
+      }
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  await say(page, EXAMPLE);
+  await expect(placeButton(page)).toBeEnabled();
+  const seen = await page.evaluate(() => (window as unknown as { seen: Record<string, number> }).seen);
+  expect(Object.keys(seen)).toEqual(expect.arrayContaining(["Reading your message", "Searching restaurants"]));
+  for (const [words, opacity] of Object.entries(seen)) expect(opacity, words).toBe(1);
+});
+
+test("a preview is withdrawn when the cart, the profile or an order changes", async ({ page, context }) => {
   await signUp(page);
   await say(page, EXAMPLE);
   await expect(placeButton(page)).toBeEnabled();
 
-  let cart = await openCart(page);
+  const cart = await openCart(page);
   await cart.getByRole("button", { name: "Change" }).click();
   await page.getByLabel("Limit for the whole order").fill("900");
   await page.getByRole("button", { name: "Save" }).click();
@@ -99,13 +167,17 @@ test("a preview is withdrawn when the cart, the profile or an order changes", as
 
   await say(page, "Make it two");
   await expect(placeButton(page)).toBeEnabled();
-  cart = await openCart(page);
-  await cart.getByRole("button", { name: "Check out" }).click();
-  const checkout = page.getByRole("dialog", { name: "Check out" });
+  const other = await context.newPage(); // the same cart in a second tab, without the preview
+  await other.goto("/");
+  await expect(placeButton(other)).toBeEnabled();
+  await newChat(other);
+  await (await openCart(other)).getByRole("button", { name: "Check out" }).click();
+  const checkout = other.getByRole("dialog", { name: "Check out" });
   await checkout.getByRole("button", { name: /^Place order/ }).click();
-  await expect(checkout.getByText("Your order is placed.")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(conversation(page).getByText("Your cart has changed since this preview.")).toBeVisible();
+  await expect(checkout.getByText("Order placed! Track its progress below.")).toBeVisible();
+  await other.close();
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); // back to the first tab
+  await expect(conversation(page).getByText("Your cart has changed since this preview.").last()).toBeVisible();
   await expect(placeButton(page)).toHaveCount(0);
 });
 

@@ -8,6 +8,7 @@ import { Empty } from "@/components/chat/empty";
 import { TurnView } from "@/components/chat/turn";
 import { Lamp } from "@/components/logo";
 import { Button } from "@/components/ui/button";
+import { useCheckout } from "@/lib/checkout";
 import { useConversation } from "@/lib/conversation";
 import { latest, type Turn } from "@/lib/turns";
 
@@ -15,6 +16,9 @@ export function Chat() {
   const { turns, status, reload } = useConversation();
   const { box, end, atEnd, toEnd } = useFollow(turns);
   const newest = turns.at(-1);
+  // The preview has taken the focus by now, because effects of inner components run first.
+  const { reviewing, reviewed } = useCheckout();
+  useEffect(() => { if (reviewing) reviewed(); }, [reviewing, reviewed]);
   // Numbers such as "option 2" always mean the latest suggestions.
   const options = latest(turns, "options");
 

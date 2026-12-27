@@ -63,7 +63,7 @@ test("above ₹2,000 it asks twice, and a changed cart withdraws the preview", a
   const checkout = page.getByRole("dialog", { name: "Check out" });
   await checkout.getByRole("button", { name: "Confirm, 1 of 2" }).click();
   await checkout.getByRole("button", { name: /^Yes, really order for/ }).click();
-  await expect(checkout.getByText("Your order is placed.")).toBeVisible();
+  await expect(checkout.getByText("Order placed! Track its progress below.")).toBeVisible();
 });
 
 test("a new allergy withdraws the preview, and an old button does nothing", async ({ page, context }) => {

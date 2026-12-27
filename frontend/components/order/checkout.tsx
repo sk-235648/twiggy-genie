@@ -84,7 +84,7 @@ function Steps({ onClose }: { onClose: () => void }) {
   if (order) {
     return (
       <div className="space-y-4 pt-3" role="status">
-        <p className="text-lg">Your order is placed. Enjoy the wait, it will not be long.</p>
+        <p className="text-lg">Order placed! Track its progress below.</p>
         <OrderCard order={order} />
         <Button variant="quiet" className="w-full" onClick={onClose}>Close</Button>
       </div>

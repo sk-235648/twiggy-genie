@@ -37,6 +37,12 @@ export async function openCart(page: Page) {
   return page.getByRole("complementary", { name: "Your cart" });
 }
 
+/** The cart stays, but Genie's preview does not. Then the cart offers its own checkout. */
+export async function newChat(page: Page) {
+  await page.getByRole("button", { name: "New chat" }).click();
+  await expect(page.getByRole("button", { name: "Ask Genie" })).toBeEnabled();
+}
+
 export async function closeCart(page: Page) {
   if (await page.getByRole("dialog").isVisible()) await page.keyboard.press("Escape");
 }

@@ -8,12 +8,13 @@ import { Dialog as Radix } from "radix-ui";
  * A window above the page, or a drawer that comes from an edge. Radix keeps the keyboard focus
  * inside, closes it with Escape and tells screen readers about it.
  */
-export function Dialog({ open, onOpenChange, title, description, side = "center", children }: {
+export function Dialog({ open, onOpenChange, title, description, side = "center", onCloseAutoFocus, children }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: string;
   side?: "center" | "cart";
+  onCloseAutoFocus?: (event: Event) => void;
   children: React.ReactNode;
 }) {
   return (
@@ -22,6 +23,7 @@ export function Dialog({ open, onOpenChange, title, description, side = "center"
         <Radix.Overlay className="fixed inset-0 z-40 animate-fade bg-ink/45 backdrop-blur-[2px]" />
         <Radix.Content
           {...(description ? {} : { "aria-describedby": undefined })}
+          onCloseAutoFocus={onCloseAutoFocus}
           className={clsx(
             "fixed z-50 flex max-h-[92dvh] flex-col bg-paper shadow-2xl outline-none",
             "inset-x-0 bottom-0 animate-drawer rounded-t-2xl",

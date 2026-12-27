@@ -1,18 +1,16 @@
 "use client";
 
 import { Check } from "lucide-react";
+import { useEffect, useRef } from "react";
 
 import { PreviewSlip } from "@/components/order/slip";
 import { Button } from "@/components/ui/button";
-import type { Cart, EventOf, Order } from "@/lib/api";
+import type { Cart, EventOf } from "@/lib/api";
+import { useApprovalState } from "@/lib/approval";
 import { useCart } from "@/lib/cart";
 import { useCheckout } from "@/lib/checkout";
-import { type ConversationState, useConversation } from "@/lib/conversation";
-import { useExpired } from "@/lib/countdown";
+import { useConversation } from "@/lib/conversation";
 import { rupees } from "@/lib/format";
-import { useOrders } from "@/lib/orders";
-import { useSession } from "@/lib/session";
-import { cartVersionIn, describes, type Turn } from "@/lib/turns";
 
 /**
  * A question that needs an explicit yes.
@@ -21,15 +19,24 @@ import { cartVersionIn, describes, type Turn } from "@/lib/turns";
  * no longer means what it says, is not offered in the first place.
  */
 export function Approval({ event, newest }: { event: EventOf<"approval">; newest: boolean }) {
-  const { approval, approve, status, turns } = useConversation();
+  const { approve, status } = useConversation();
   const { cart } = useCart();
-  const { orders } = useOrders();
-  const { profileChanges } = useSession();
-  const expired = useExpired(event.preview?.expires_at);
+  const { reviewing } = useCheckout();
+  const { valid, outdated } = useApprovalState(event);
   const waiting = newest && status === "answering";
-  const valid = approval?.id === event.approval_id;
-  const outdated = !waiting && valid
-    ? outdatedBecause(event, { cart, orders, turns, approval, profileChanges, expired }) : null;
+  const slip = useRef<HTMLDivElement>(null);
+
+  // "Review order" in the cart leads here. The outline shows where, also after a click.
+  const wanted = reviewing && valid && !outdated;
+  useEffect(() => {
+    if (!wanted || !slip.current) return;
+    slip.current.focus({ preventScroll: true });
+    slip.current.scrollIntoView({ block: "nearest" });
+    const outline = { outline: "3px solid var(--color-deep)", outlineOffset: "6px" };
+    slip.current.animate(
+      [outline, { ...outline, offset: 0.75 }, { ...outline, outlineColor: "transparent" }], 2000,
+    );
+  }, [wanted]);
 
   let buttons;
   if (waiting || (valid && !outdated)) {
@@ -55,7 +62,7 @@ export function Approval({ event, newest }: { event: EventOf<"approval">; newest
 
   if (event.preview) {
     return (
-      <div className="max-w-md pt-2">
+      <div ref={slip} tabIndex={-1} role="group" aria-label="Order preview" className="max-w-md scroll-my-6 rounded pt-2">
         <PreviewSlip preview={event.preview}>
           {(waiting || valid) && !outdated && <p className="mb-3 font-semibold">{event.question}</p>}
           {buttons}
@@ -78,31 +85,15 @@ function labelOf({ action, preview }: EventOf<"approval">): string {
   return preview.steps === 2 ? "Confirm, 1 of 2" : `Place order for ${rupees(preview.total)}`;
 }
 
-/** Something was changed on the website after Genie had asked. */
-function outdatedBecause(event: EventOf<"approval">, now: {
-  cart: Cart | null; orders: Order[] | null; turns: Turn[]; approval: ConversationState["approval"];
-  profileChanges: number; expired: boolean;
-}): string | null {
-  if (event.action === "cancel_order") {
-    // The question names the order, so it can be recognized without its own field.
-    const order = now.orders?.find(({ order_id }) => event.question.includes(order_id));
-    return order && !order.can_cancel ? "This order can no longer be cancelled." : null;
-  }
-  if (now.approval?.profileChanges !== now.profileChanges) return "Your profile has changed since this question.";
-  if (now.cart && event.preview && !describes(event.preview, now.cart)) return "Your cart has changed since this preview.";
-  if (now.cart && !event.preview && now.cart.version !== cartVersionIn(now.turns)) return "Your cart has changed since this question.";
-  return now.expired ? "This preview is older than five minutes." : null;
-}
-
 function Outdated({ reason, preview, cart }: { reason: string; preview: boolean; cart: Cart | null }) {
-  const checkout = useCheckout();
+  const { open } = useCheckout();
   return (
     <div className="space-y-3">
       <p role="status" className="rounded-md bg-sand px-3 py-2 text-sm font-medium">
         {reason} Nothing was ordered or changed by it.
       </p>
       {preview && (cart?.items.length ?? 0) > 0 && (
-        <Button variant="quiet" size="small" onClick={checkout}>Show the current order</Button>
+        <Button variant="quiet" size="small" onClick={open}>Show the current order</Button>
       )}
     </div>
   );

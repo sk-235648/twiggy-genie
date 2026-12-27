@@ -52,7 +52,8 @@ function Progress({ order }: { order: Order }) {
   const reached = new Map(order.history.map(({ status, at }) => [status, at]));
   const now = order.history.at(-1)?.status;
   return (
-    <ol className="mb-4 mt-1 grid grid-cols-5" aria-label="Order status">
+    // Wider than the text around it, so that all five names fit next to each other on small phones.
+    <ol className="-mx-4 mb-4 mt-1 grid grid-cols-5" aria-label="Order status">
       {STEPS.map(({ status, icon: Icon }, index) => {
         const at = reached.get(status);
         const current = status === now && order.next_update_at !== null;
@@ -72,7 +73,7 @@ function Progress({ order }: { order: Order }) {
             >
               {at && !current ? <Check className="size-4" strokeWidth={3} aria-hidden /> : <Icon className="size-4" aria-hidden />}
             </span>
-            <span className={clsx("text-xs leading-tight", current ? "font-bold" : at ? "font-medium" : "text-muted")}>
+            <span className={clsx("text-[0.6875rem] leading-tight min-[360px]:text-xs", current ? "font-bold" : at ? "font-medium" : "text-muted")}>
               {STATUS[status]}
               {!at && <span className="sr-only"> (not yet)</span>}
             </span>

@@ -34,7 +34,8 @@ export const TurnView = memo(function TurnView({ turn, newest, options }: {
       <div className="space-y-4">
         <span className="sr-only">Genie:</span>
         {blocks.map((block) => (
-          <div key={block.key} className="animate-rise">
+          // Words about the progress change quickly. Fading in, they would hardly ever be readable.
+          <div key={block.key} className={isProgress(block) ? undefined : "animate-rise"}>
             <BlockView
               block={block} turn={turn} newest={newest} options={options}
               metrics={block === lastTools ? metricsOf(turn) : null}
@@ -48,6 +49,9 @@ export const TurnView = memo(function TurnView({ turn, newest, options }: {
     </li>
   );
 });
+
+const isProgress = (block: Block) =>
+  block.kind === "tools" || (block.kind === "event" && block.event.type === "progress");
 
 function BlockView({ block, turn, newest, options, metrics }: {
   block: Block;

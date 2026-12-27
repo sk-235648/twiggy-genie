@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 
-import { EXAMPLE, openCart, placeButton, say, signUp } from "./helpers";
+import { closeCart, EXAMPLE, newChat, openCart, placeButton, say, signUp } from "./helpers";
 
 /** Everybody can use every state: contrast, names, structure, and nothing wider than the screen. */
 async function check(page: Page, state: string) {
@@ -10,10 +10,9 @@ async function check(page: Page, state: string) {
     violations.map(({ id, nodes }) => `${id}: ${nodes.map((node) => node.html.slice(0, 160)).join(" | ")}`),
     state,
   ).toEqual([]);
-  const { width, content } = await page.evaluate(() => ({
-    width: innerWidth, content: document.documentElement.scrollWidth,
-  }));
-  expect.soft(content, `${state}: width`).toBeLessThanOrEqual(width);
+  // Not innerWidth: a phone zooms out if a page is too wide, and then reports the larger width.
+  const content = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect.soft(content, `${state}: width`).toBeLessThanOrEqual(page.viewportSize()!.width);
 }
 
 test.beforeEach(async ({ page, isMobile }) => {
@@ -52,11 +51,13 @@ test("cart, checkout, orders and profile are accessible and fit the screen", asy
   await cart.getByRole("button", { name: "Change" }).click();
   await check(page, "conditions");
   await page.keyboard.press("Escape");
-  await cart.getByRole("button", { name: "Check out" }).click();
+  await closeCart(page);
+  await newChat(page);
+  await (await openCart(page)).getByRole("button", { name: "Check out" }).click();
   await expect(page.getByRole("dialog").getByRole("button", { name: /^Place order/ })).toBeEnabled();
   await check(page, "checkout");
   await page.getByRole("dialog").getByRole("button", { name: /^Place order/ }).click();
-  await expect(page.getByText("Your order is placed.")).toBeVisible();
+  await expect(page.getByText("Order placed! Track its progress below.")).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByRole("link", { name: "Orders" }).click();
   await check(page, "orders");

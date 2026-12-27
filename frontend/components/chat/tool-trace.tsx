@@ -2,9 +2,10 @@
 
 import clsx from "clsx";
 import { Check, ChevronDown, CircleAlert, LoaderCircle } from "lucide-react";
+import { Fragment } from "react";
 
 import type { Metrics } from "@/lib/api";
-import { argumentTexts, count, duration, TOOLS } from "@/lib/format";
+import { argumentTexts, duration, TOOLS } from "@/lib/format";
 import type { ToolCall } from "@/lib/turns";
 
 /** What Genie did, in plain words. Opened, it shows the exact MCP calls. */
@@ -13,11 +14,35 @@ export function ToolTrace({ calls, metrics }: { calls: ToolCall[]; metrics: Metr
     <ul className="space-y-0.5 border-l-2 border-line pl-3">
       {calls.map((call) => <li key={call.id}><Call call={call} /></li>)}
       {metrics && metrics.model_requests > 0 && (
-        <li className="figures py-0.5 text-sm text-muted">
-          {count(metrics.model_requests, "AI request")} · {(metrics.input_tokens + metrics.output_tokens + metrics.thinking_tokens).toLocaleString("en-IN")} tokens · {duration(metrics.total_ms)} in total
-        </li>
+        <li><Measured metrics={metrics} /></li>
       )}
     </ul>
+  );
+}
+
+/** Time and tokens of the whole answer. */
+function Measured({ metrics }: { metrics: Metrics }) {
+  const number = (value: number) => value.toLocaleString("en-IN");
+  const lines = {
+    "AI model": metrics.model,
+    "AI requests": metrics.failed_model_requests
+      ? `${metrics.model_requests}, of which ${metrics.failed_model_requests} failed` : metrics.model_requests,
+    "Tokens read": number(metrics.input_tokens),
+    "Tokens written": number(metrics.output_tokens + metrics.thinking_tokens),
+    "Time": `${duration(metrics.model_ms)} for the AI, ${duration(metrics.tools_ms)} for the tools`,
+  };
+  return (
+    <details className="group text-sm">
+      <summary className="figures flex min-h-8 list-none items-start gap-2 rounded py-1 pl-6 text-muted hover:text-deep">
+        Finished in {duration(metrics.total_ms)}
+        <ChevronDown className="mt-0.5 size-4 shrink-0 transition group-open:rotate-180" aria-hidden />
+      </summary>
+      <dl className="figures mb-2 ml-6 mt-1 grid animate-fade grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-lg bg-sand px-3 py-2">
+        {Object.entries(lines).map(([name, value]) => (
+          <Fragment key={name}><dt className="text-muted">{name}</dt><dd className="break-words">{value}</dd></Fragment>
+        ))}
+      </dl>
+    </details>
   );
 }
 

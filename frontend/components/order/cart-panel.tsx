@@ -12,9 +12,10 @@ import { Slip, Total } from "@/components/order/slip";
 import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/field";
 import { api, type Cart, type CartItem, messageOf } from "@/lib/api";
+import { usePreviewInChat } from "@/lib/approval";
 import { useCart } from "@/lib/cart";
 import { useCheckout } from "@/lib/checkout";
-import { restrictionTexts, rupees } from "@/lib/format";
+import { restrictionTexts, rupees, STAGE } from "@/lib/format";
 import { useOrders } from "@/lib/orders";
 
 /** The cart, always as the server last described it. Genie and these buttons change the same one. */
@@ -36,7 +37,7 @@ export function CartPanel() {
         : <Empty cart={cart} problem={problem} compact={current !== undefined} />}
       {current && (
         <section aria-label="Current order">
-          <h2 className="mb-3 text-lg font-extrabold tracking-tight">On its way to you</h2>
+          <h2 className="mb-3 text-lg font-extrabold tracking-tight">{STAGE[current.status]}</h2>
           <OrderCard order={current} compact />
         </section>
       )}
@@ -88,7 +89,8 @@ function Plate() {
 }
 
 function Filled({ cart, waiting, problem }: { cart: Cart; waiting: boolean; problem: string | null }) {
-  const checkout = useCheckout();
+  const { open, review } = useCheckout();
+  const preview = usePreviewInChat();
   const { change } = useCart();
   const [clearing, setClearing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -132,9 +134,18 @@ function Filled({ cart, waiting, problem }: { cart: Cart; waiting: boolean; prob
         {[...blocking.map((found) => found.message), problem, error].filter(Boolean).map((text) => (
           <Alert key={text} className="mt-3">{text}</Alert>
         ))}
-        <Button className="my-4 w-full text-lg" disabled={!canOpen || waiting} onClick={checkout}>
-          {missingAddress ? "Add address and check out" : "Check out"}
-        </Button>
+        {/* Only one place asks for the yes. If Genie has asked already, this leads there. */}
+        {preview
+          ? (
+            <Button variant="quiet" className="my-4 w-full text-lg" disabled={waiting || preview === "busy"} onClick={review}>
+              Review order
+            </Button>
+          )
+          : (
+            <Button className="my-4 w-full text-lg" disabled={!canOpen || waiting} onClick={open}>
+              {missingAddress ? "Add address and check out" : "Check out"}
+            </Button>
+          )}
       </Slip>
     </section>
   );

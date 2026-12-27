@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { LogOut, MessageSquarePlus, ReceiptText, ShoppingBag, UserRound, Utensils } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import { Lamp, Wordmark } from "@/components/logo";
 import { CartPanel } from "@/components/order/cart-panel";
@@ -72,20 +72,32 @@ const PAGES = [
 
 function Frame({ children }: { children: React.ReactNode }) {
   const path = usePathname();
+  const router = useRouter();
   const [cartOpen, setCartOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
-  const openCheckout = useCallback(() => { setCartOpen(false); setCheckoutOpen(true); }, []);
+  const [reviewing, setReviewing] = useState(false);
+  const afterDrawer = useRef(false);
   const chat = path === "/";
+  const review = useCallback(() => {
+    if (!chat) router.push("/");
+    // An open drawer keeps the focus inside, so the preview can have it only after that.
+    if (cartOpen) { afterDrawer.current = true; setCartOpen(false); } else setReviewing(true);
+  }, [cartOpen, chat, router]);
+  const checkout = useMemo(() => ({
+    open: () => { setCartOpen(false); setCheckoutOpen(true); },
+    review, reviewing, reviewed: () => setReviewing(false),
+  }), [review, reviewing]);
 
   return (
-    <CheckoutContext value={openCheckout}>
+    <CheckoutContext value={checkout}>
       <a
         href="#content"
         className="sr-only z-50 rounded-lg bg-ink px-4 py-2 text-paper focus:not-sr-only focus:fixed focus:left-3 focus:top-3"
       >
         Skip to the content
       </a>
-      <div className={clsx("flex flex-col", chat ? "h-dvh" : "min-h-dvh")}>
+      {/* A stamp swings in larger than it is. Without the clipping, phones would keep a wider page. */}
+      <div className={clsx("flex flex-col overflow-x-clip", chat ? "h-dvh" : "min-h-dvh")}>
         <header className="sticky top-0 z-30 border-b border-line bg-paper/95 backdrop-blur">
           <div className="flex h-15 items-center gap-1 px-3 sm:px-5">
             <Link href="/" aria-label="Twiggy Genie, to the chat" className="shrink-0 rounded-lg">
@@ -128,7 +140,15 @@ function Frame({ children }: { children: React.ReactNode }) {
           )}
         </div>
       </div>
-      <Dialog open={cartOpen} onOpenChange={setCartOpen} title="Your cart" side="cart">
+      <Dialog
+        open={cartOpen} onOpenChange={setCartOpen} title="Your cart" side="cart"
+        onCloseAutoFocus={(event) => {
+          if (!afterDrawer.current) return;
+          afterDrawer.current = false;
+          event.preventDefault(); // not back to the cart button
+          setReviewing(true);
+        }}
+      >
         <CartPanel />
       </Dialog>
       <Checkout open={checkoutOpen} onOpenChange={setCheckoutOpen} />

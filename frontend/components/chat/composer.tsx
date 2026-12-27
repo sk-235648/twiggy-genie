@@ -66,10 +66,10 @@ export function Composer() {
               </button>
             )}
         </div>
-        <p className="mt-1.5 px-1 text-center text-xs leading-snug text-muted">
+        <p className="mt-1.5 text-balance px-1 text-center text-[0.8125rem] leading-snug text-muted">
           {draft.length > MAX - 100
             ? <span className="figures font-semibold text-ink">{MAX - draft.length} characters left</span>
-            : "Messages go to Google’s AI and may be used to improve it. Please don’t share private details."}
+            : "Google may use messages to improve its AI. Don’t share private details."}
         </p>
       </form>
     </div>

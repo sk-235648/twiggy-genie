@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Lamp } from "@/components/logo";
 import { OrderCard } from "@/components/order/order-card";
 import { Button, buttonClass } from "@/components/ui/button";
+import { STAGE } from "@/lib/format";
 import { useOrders } from "@/lib/orders";
 
 export function Orders() {
@@ -37,7 +38,9 @@ export function Orders() {
       )}
       {open.length > 0 && (
         <section className="mt-7" aria-labelledby="current">
-          <h2 id="current" className="mb-4 text-xl font-extrabold tracking-tight">On its way to you</h2>
+          <h2 id="current" className="mb-4 text-xl font-extrabold tracking-tight">
+            {open.length === 1 ? STAGE[open[0]!.status] : "Current orders"}
+          </h2>
           <div className="grid items-start gap-6 lg:grid-cols-2">
             {open.map((order) => <OrderCard key={order.order_id} order={order} />)}
           </div>
