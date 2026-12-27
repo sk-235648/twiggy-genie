@@ -5,6 +5,7 @@ if (!backend) throw new Error("Set BACKEND_URL to the address of the Twiggy Geni
 
 const config: NextConfig = {
   poweredByHeader: false,
+  devIndicators: false,
   // Compressing would hold back Genie's answer until it is complete. Vercel compresses
   // pages and scripts by itself, whatever this says.
   compress: false,

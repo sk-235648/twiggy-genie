@@ -27,12 +27,13 @@ export function Lamp({ className, busy = false }: { className?: string; busy?: b
   );
 }
 
-export function Wordmark({ className }: { className?: string }) {
+/** plain: in one colour, for an orange background. */
+export function Wordmark({ className, plain = false }: { className?: string; plain?: boolean }) {
   return (
     <span className={clsx("inline-flex items-center gap-2", className)}>
-      <Lamp className="size-8" />
+      {!plain && <Lamp className="size-8" />}
       <span className="font-display text-xl font-extrabold tracking-tight">
-        Twiggy <span className="text-deep">Genie</span>
+        Twiggy <span className={plain ? undefined : "text-deep"}>Genie</span>
       </span>
     </span>
   );

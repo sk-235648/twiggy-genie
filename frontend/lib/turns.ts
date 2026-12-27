@@ -69,6 +69,12 @@ export function metricsOf(turn: Turn): EventOf<"done">["metrics"] | null {
   return last?.type === "done" ? last.metrics : null;
 }
 
+/** Whether the answer ended before Genie said anything, for example because of a reload. */
+export function isCutOff(turn: Turn): boolean {
+  const said: ChatEvent["type"][] = ["text", "question", "approval", "order", "error"];
+  return turn.events.at(-1)?.type === "done" && !turn.events.some(({ type }) => said.includes(type));
+}
+
 /** The only event of this type that still counts. The backend, too, keeps only the latest. */
 export function latest<Type extends ChatEvent["type"]>(
   turns: Turn[], type: Type,
