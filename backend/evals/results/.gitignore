@@ -1,0 +1,4 @@
+# Counters of running evaluations, and rehearsals, which say nothing about Genie
+*.requests
+*-rehearsal.*
+*-wrong-answers.*
