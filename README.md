@@ -568,21 +568,16 @@ Another test connects the official MCP client, in both protocol versions, and us
 
 ## AI usage log
 
-| Date | Tool | Used for |
+I built this project individually, with the help of AI tools.
+
+| Date (2026) | Tool | Used for |
 | --- | --- | --- |
-| 2026-12-23 | Claude Opus 5.5 | Dataset validation script, data instructions and dataset ignore rules (commit `5ad1047`). |
-| 2026-12-24 | Claude Code (Claude Opus 5.6) | FastAPI backend foundation, configuration, health endpoint, tests, ignore rules and this README. |
-| 2026-12-26 | Claude Code (Claude Opus 5.6) | Python 3.12 alignment: version pin, setup instructions, and test runs on Python 3.12. |
-| 2026-12-26 | Claude Code (Claude Opus 5.6) | PostgreSQL foundation: design, connection and transaction handling, Alembic setup, connectivity check, tests and documentation. |
-| 2026-12-26 | Claude Code (Claude Opus 5.6) | Restaurant and dish catalogue: data model, migration, dataset seeding and verification, isolated integration tests and documentation. |
-| 2026-12-26 | Claude Code (Claude Opus 5.6) | Accounts, profiles and tokens: design, endpoints, migration, security checks, tests and documentation. |
-| 2026-12-26 | Claude Code (Claude Opus 5.6) | Restaurant search and menus: eligibility rules, filters, budget preference, delivery estimates, tests and documentation. |
-| 2026-12-26 | Claude Code (Claude Opus 5.6) | Authenticated MCP server: SDK review, two tools, strict arguments, tests with the official client and documentation. |
-| 2026-12-27 | Claude Code (Claude Opus 5.6) | Carts and guardrails: data model, migration, restrictions per order, REST endpoints, tests and documentation. |
-| 2026-12-27 | Claude Code (Claude Opus 5.6) | Checkout and orders: confirmations, locking, order simulator, cancellation, concurrency tests and documentation. |
-| 2026-12-27 | Claude Code (Claude Opus 5.6) | The six cart and order tools of the MCP server, with end-to-end tests using the official client. |
-| 2026-12-27 | Claude Code (Claude Opus 5.6) | Genie: agent design, Gemini client, approvals, conversations, rate limit, streaming, tests with a scripted model and documentation. |
-| 2026-12-27 | Claude Code (Claude Opus 5.6) | Genie: live checks with the real model, and corrections for questions about an order, reasons of empty searches, repeated searches, ratings and progress events. |
-| 2026-12-27 | Claude Code (Claude Opus 5.6) | Web application: design, all pages, streamed chat, cart, checkout, orders, imitated API, unit, browser and accessibility tests. |
-| 2026-12-27 | Claude Code (Claude Opus 5.6) | Demo access with one click: design, tests and documentation. |
-| 2026-12-27 | Claude Code (Claude Opus 5.6) | Evaluation: rules, runner, judge and its tests, two runs with the real model, reading of all answers, and the correction between the runs. Architecture document and README. |
+| 23 December | Claude Opus 5.5 | Dataset validation script |
+| 24–26 December | Claude Code (Claude Opus 5.6) | Backend foundation, database and migrations, accounts, restaurant search, MCP server with its first two tools |
+| 27 December | Claude Code (Claude Opus 5.6) | Cart, checkout and orders, six more MCP tools, Genie, web application, demo access, evaluation. Tests and documentation throughout |
+| Throughout | ChatGPT | Architecture and technology discussions, implementation reviews, deployment troubleshooting, UI feedback |
+| At runtime | Gemini | The language model inside Genie: it interprets messages and chooses tools |
+
+I reviewed and approved the plans, directed technical decisions and set up the deployment.
+
+**One example:** in the first evaluation, Genie solved 35 of 40 sample intents. When a dish conflicted with the profile, it gave the reason, but never clearly said that the wish was impossible, and it offered no alternative. After a fix, it solved all 40 of the same intents. [Details](#evaluation-results)
